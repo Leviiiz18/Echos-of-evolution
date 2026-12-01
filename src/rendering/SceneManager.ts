@@ -1,14 +1,24 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { SimulationEngine } from '../engine/SimulationEngine';
+import type { KeeperTool } from '../types/simulation';
 import { LightingManager } from './LightingManager';
 import { OrganismRenderer } from './OrganismRenderer';
 import { TerrainMesh } from './TerrainMesh';
 import { VegetationRenderer } from './VegetationRenderer';
 
+const TOOL_HOTKEYS: Record<string, KeeperTool> = {
+  '1': 'observe',
+  '2': 'plantFood',
+  '3': 'spawnHerbivore',
+  '4': 'spawnCarnivore',
+  '5': 'ping',
+};
+
 /**
  * Coordinates Three.js WebGL rendering, unclamped open-world camera controls,
- * and chunked world streaming synchronized with SimulationEngine.
+ * 3rd-person creature follow camera, raycasted Keeper tool placement, and
+ * chunked world streaming synchronized with SimulationEngine.
  */
 export class SceneManager {
   private readonly container: HTMLElement;
@@ -23,10 +33,20 @@ export class SceneManager {
   private readonly terrainMesh = new TerrainMesh();
   private readonly vegetationRenderer = new VegetationRenderer();
   private readonly organismRenderer = new OrganismRenderer();
+  private readonly pingMesh: THREE.Mesh;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private pointerDownPos = { x: 0, y: 0 };
+  private readonly keysPressed = new Set<string>();
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
   private syncedWorldVersion = -1;
+
+  // 3rd-person follow tracking
+  private lastPossessedId: number | null = null;
+  private lastPossessedPos = { x: 0, y: 0, z: 0 };
 
   // FPS & HUD callback throttling
   private frameCounter = 0;
@@ -66,7 +86,7 @@ export class SceneManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.maxPolarAngle = Math.PI * 0.46;
-    this.controls.minDistance = 12;
+    this.controls.minDistance = 8;
     this.controls.maxDistance = 240;
 
     this.lighting = new LightingManager(this.scene);
@@ -74,10 +94,28 @@ export class SceneManager {
     this.scene.add(this.vegetationRenderer.group);
     this.scene.add(this.organismRenderer.group);
 
+    // Lure Ping VFX ring
+    const pingGeom = new THREE.RingGeometry(1.4, 2.0, 32);
+    pingGeom.rotateX(-Math.PI / 2);
+    const pingMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.pingMesh = new THREE.Mesh(pingGeom, pingMat);
+    this.pingMesh.visible = false;
+    this.scene.add(this.pingMesh);
+
     this.resetCamera();
     this.syncWorldIfNeeded();
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+
     this.lastTimestamp = performance.now();
     this.loop(this.lastTimestamp);
   }
@@ -98,6 +136,7 @@ export class SceneManager {
     if (version === this.syncedWorldVersion) return;
 
     this.syncedWorldVersion = version;
+    this.lastPossessedId = null;
     this.terrainMesh.initWorld(this.engine.terrain, this.engine.config);
     this.vegetationRenderer.initWorld(this.engine.environment, this.engine.config);
     this.organismRenderer.clearRigs();
@@ -118,20 +157,58 @@ export class SceneManager {
       this.fpsAccum = 0;
     }
 
-    // Advance simulation
+    this.pushKeyboardInput();
     this.engine.update(dt);
     this.syncWorldIfNeeded();
 
-    // Update unclamped open-world camera & smoothly follow terrain elevation
-    this.controls.update();
-    const desiredTargetY =
-      this.engine.terrain.getHeightAt(
-        this.controls.target.x,
-        this.controls.target.z
-      ) + 2;
-    this.controls.target.y += (desiredTargetY - this.controls.target.y) * 0.12;
-    if (this.controls.target.y < desiredTargetY - 1) {
-      this.controls.target.y = desiredTargetY - 1;
+    // Camera handling: 3rd-person follow when possessing, free terrain-tracking otherwise
+    const possessed = this.engine.getPossessedEntity();
+    if (possessed && possessed.alive) {
+      if (this.lastPossessedId !== possessed.id) {
+        // Snap camera into a clean 3rd-person chase view behind the creature
+        this.lastPossessedId = possessed.id;
+        this.lastPossessedPos = {
+          x: possessed.x,
+          y: possessed.y,
+          z: possessed.z,
+        };
+        const behindX = -Math.sin(possessed.heading) * 14;
+        const behindZ = -Math.cos(possessed.heading) * 14;
+        this.controls.target.set(possessed.x, possessed.y + 1.4, possessed.z);
+        this.camera.position.set(
+          possessed.x + behindX,
+          possessed.y + 7.0,
+          possessed.z + behindZ
+        );
+      } else {
+        const dx = possessed.x - this.lastPossessedPos.x;
+        const dy = possessed.y - this.lastPossessedPos.y;
+        const dz = possessed.z - this.lastPossessedPos.z;
+        this.camera.position.x += dx;
+        this.camera.position.y += dy;
+        this.camera.position.z += dz;
+        this.controls.target.set(possessed.x, possessed.y + 1.4, possessed.z);
+        this.lastPossessedPos = {
+          x: possessed.x,
+          y: possessed.y,
+          z: possessed.z,
+        };
+      }
+      this.controls.update();
+    } else {
+      if (!possessed) {
+        this.lastPossessedId = null;
+      }
+      this.controls.update();
+      const desiredTargetY =
+        this.engine.terrain.getHeightAt(
+          this.controls.target.x,
+          this.controls.target.z
+        ) + 2;
+      this.controls.target.y += (desiredTargetY - this.controls.target.y) * 0.12;
+      if (this.controls.target.y < desiredTargetY - 1) {
+        this.controls.target.y = desiredTargetY - 1;
+      }
     }
 
     // Stream endless terrain & vegetation chunks around camera target
@@ -146,11 +223,23 @@ export class SceneManager {
       this.engine.config
     );
 
-    // Update dynamic lighting, plants, and creatures
+    // Update dynamic lighting, plants, creatures, and ping beacon
     const dayNightState = this.engine.dayNight.evaluate();
     this.lighting.applyDayNight(dayNightState, tx, tz);
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
     this.organismRenderer.sync(this.engine.herbivores, this.engine.carnivores);
+
+    const ping = this.engine.activePing;
+    if (ping && ping.remaining > 0) {
+      this.pingMesh.visible = true;
+      this.pingMesh.position.set(ping.x, ping.y + 0.18, ping.z);
+      const pulse = 1 + ((performance.now() * 0.002) % 1) * 2.4;
+      this.pingMesh.scale.setScalar(pulse);
+      (this.pingMesh.material as THREE.MeshBasicMaterial).opacity =
+        Math.max(0.15, (1 - (pulse - 1) / 2.4) * 0.9);
+    } else {
+      this.pingMesh.visible = false;
+    }
 
     this.renderer.render(this.scene, this.camera);
 
@@ -159,6 +248,75 @@ export class SceneManager {
     if (this.statsAccum >= 0.2) {
       this.statsAccum = 0;
       this.onStatsUpdate?.();
+    }
+  };
+
+  private pushKeyboardInput(): void {
+    let forward = 0;
+    let turn = 0;
+    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) forward += 1;
+    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) forward -= 1;
+    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) turn += 1;
+    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) turn -= 1;
+
+    const sprint =
+      this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
+
+    this.engine.setPlayerInput({ forward, turn, sprint });
+  }
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    this.keysPressed.add(e.code);
+
+    if (e.code === 'Escape') {
+      if (this.engine.getPossessedEntity()) {
+        this.engine.releasePossession();
+      } else {
+        this.engine.setActiveTool('observe');
+      }
+      this.onStatsUpdate?.();
+      return;
+    }
+
+    const hotkeyTool = TOOL_HOTKEYS[e.key];
+    if (hotkeyTool) {
+      this.engine.setActiveTool(hotkeyTool);
+      this.onStatsUpdate?.();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keysPressed.delete(e.code);
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    if (dx * dx + dy * dy > 36) return; // Ignore camera orbit drags
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+
+    const tool = this.engine.getActiveTool();
+    if (tool !== 'observe') {
+      const hits = this.raycaster.intersectObjects(
+        this.terrainMesh.group.children,
+        false
+      );
+      if (hits.length > 0) {
+        const p = hits[0].point;
+        if (this.engine.applyKeeperTool(p.x, p.z)) {
+          this.onStatsUpdate?.();
+        }
+      }
     }
   };
 
@@ -176,6 +334,13 @@ export class SceneManager {
       this.rafId = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+
+    this.pingMesh.geometry.dispose();
+    (this.pingMesh.material as THREE.Material).dispose();
     this.controls.dispose();
     this.terrainMesh.dispose();
     this.vegetationRenderer.dispose();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SimulationEngine } from './engine/SimulationEngine';
 import { SceneManager } from './rendering/SceneManager';
-import type { SimSpeed, SimStats } from './types/simulation';
+import type { KeeperTool, SimSpeed, SimStats } from './types/simulation';
 import { ControlBar } from './ui/ControlBar';
 import { HudOverlay } from './ui/HudOverlay';
 import './ui/hud.css';
@@ -72,18 +72,44 @@ export function App() {
   };
 
   const handleResetCamera = () => {
+    engineRef.current?.releasePossession();
     sceneRef.current?.resetCamera();
+    syncStatsNow();
+  };
+
+  const handleSelectTool = (tool: KeeperTool) => {
+    engineRef.current?.setActiveTool(tool);
+    syncStatsNow();
+  };
+
+  const handlePlayRandom = () => {
+    engineRef.current?.possessRandom();
+    syncStatsNow();
+  };
+
+  const handleExitPossession = () => {
+    engineRef.current?.releasePossession();
+    syncStatsNow();
   };
 
   return (
     <div className="app-root">
       <div ref={viewportRef} className="viewport-canvas" />
       <div className="hud-layer">
-        <HudOverlay stats={stats} />
+        <HudOverlay
+          stats={stats}
+          onPlayRandom={handlePlayRandom}
+          onExitPossession={handleExitPossession}
+        />
         <ControlBar
           status={stats.status}
           speed={stats.speed}
           dayNightEnabled={stats.enableDayNight}
+          bioEnergy={stats.bioEnergy}
+          maxBioEnergy={stats.maxBioEnergy}
+          activeTool={stats.activeTool}
+          isPossessing={Boolean(stats.possessed)}
+          onSelectTool={handleSelectTool}
           onToggleRun={handleToggleRun}
           onResetSameSeed={handleResetSameSeed}
           onNewWorld={handleNewWorld}

@@ -17,6 +17,7 @@ export interface ChunkProps {
   grass: GrassProp[];
 }
 
+export const MAX_PLANTS_CAPACITY = 800;
 const MAX_CACHED_CHUNKS = 180;
 
 function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
@@ -219,6 +220,34 @@ export class EnvironmentSystem {
       if (plant.available) availableCount++;
     }
     return availableCount;
+  }
+
+  /**
+   * Dynamically plants a new edible bush at (x, z) if under capacity.
+   */
+  addPlantAt(
+    x: number,
+    z: number,
+    terrain: TerrainGenerator,
+    regrowDuration: number,
+    rng: SeededRandom
+  ): PlantEntity | null {
+    if (this.plants.length >= MAX_PLANTS_CAPACITY) return null;
+    const plant: PlantEntity = {
+      id: this.nextPlantId++,
+      type: 'plant',
+      x,
+      y: terrain.getHeightAt(x, z),
+      z,
+      energyValue: 48,
+      available: true,
+      regrowTimer: 0,
+      regrowDuration,
+      scale: rng.range(0.9, 1.3),
+      rotationY: rng.range(0, Math.PI * 2),
+    };
+    this.plants.push(plant);
+    return plant;
   }
 
   private tooCloseToList(

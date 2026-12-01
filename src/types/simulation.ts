@@ -1,6 +1,40 @@
+import type { BehaviorState } from './organism';
+
 export type SimStatus = 'idle' | 'running' | 'paused';
 
 export type SimSpeed = 1 | 2 | 4;
+
+export type KeeperTool =
+  | 'observe'
+  | 'plantFood'
+  | 'spawnHerbivore'
+  | 'spawnCarnivore'
+  | 'ping';
+
+export interface PlayerInput {
+  forward: number; // -1..1
+  turn: number;    // -1..1
+  sprint: boolean;
+}
+
+export interface PingBeacon {
+  x: number;
+  y: number;
+  z: number;
+  remaining: number;
+  duration: number;
+}
+
+export interface PossessedSnapshot {
+  id: number;
+  type: 'herbivore' | 'carnivore';
+  energy: number;
+  maxEnergy: number;
+  hunger: number;
+  state: BehaviorState;
+  alive: boolean;
+  score: number;
+}
 
 export interface SimConfig {
   seed: number;
@@ -37,4 +71,10 @@ export interface SimStats {
   totalPreyCaught: number;
   starvedCount: number;
   fps: number;
+  bioEnergy: number;
+  maxBioEnergy: number;
+  activeTool: KeeperTool;
+  possessed: PossessedSnapshot | null;
+  ecosystemAliveSeconds: number;
+  ecosystemExtinct: boolean;
 }

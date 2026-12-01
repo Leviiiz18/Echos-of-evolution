@@ -8,6 +8,10 @@ import type {
   TreeObstacle,
 } from '../types/organism';
 import type {
+  KeeperTool,
+  PingBeacon,
+  PlayerInput,
+  PossessedSnapshot,
   SimConfig,
   SimSpeed,
   SimStats,
@@ -37,11 +41,22 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   enableDayNight: true,
 };
 
+export const KEEPER_TOOL_COSTS: Record<KeeperTool, number> = {
+  observe: 0,
+  plantFood: 12,
+  spawnHerbivore: 25,
+  spawnCarnivore: 40,
+  ping: 8,
+};
+
 const FIXED_DT = 1 / 30;
 const MAX_ACCUMULATOR = 0.25;
+const MAX_BIO_ENERGY = 100;
+const BIO_ENERGY_REGEN_PER_SEC = 4.0;
 
 /**
- * Decoupled fixed-timestep simulation engine for Echoes of Evolution (Phase 1).
+ * Decoupled fixed-timestep simulation engine for Echoes of Evolution (Phase 1),
+ * supporting both Ecosystem Keeper tools and 3rd-person Creature Possession.
  */
 export class SimulationEngine {
   readonly config: SimConfig;
@@ -51,6 +66,7 @@ export class SimulationEngine {
 
   herbivores: CreatureEntity[] = [];
   carnivores: CreatureEntity[] = [];
+  activePing: PingBeacon | null = null;
 
   private rng!: SeededRandom;
   private readonly factory = new OrganismFactory();
@@ -74,6 +90,15 @@ export class SimulationEngine {
   private starvedCount = 0;
   private worldVersion = 0;
 
+  // Hybrid playable state
+  private bioEnergy = MAX_BIO_ENERGY;
+  private activeTool: KeeperTool = 'observe';
+  private possessedId: number | null = null;
+  private playerScore = 0;
+  private playerInput: PlayerInput = { forward: 0, turn: 0, sprint: false };
+  private ecosystemAliveSeconds = 0;
+  private ecosystemExtinct = false;
+
   constructor(config: Partial<SimConfig> = {}) {
     this.config = { ...DEFAULT_SIM_CONFIG, ...config };
     this.dayNight = new DayNightCycle(
@@ -93,6 +118,131 @@ export class SimulationEngine {
 
   getSpeed(): SimSpeed {
     return this.speed;
+  }
+
+  getActiveTool(): KeeperTool {
+    return this.activeTool;
+  }
+
+  setActiveTool(tool: KeeperTool): void {
+    this.activeTool = tool;
+    if (tool !== 'observe' && this.possessedId !== null) {
+      this.releasePossession();
+    }
+  }
+
+  setPlayerInput(input: PlayerInput): void {
+    this.playerInput = input;
+  }
+
+  getPossessedEntity(): CreatureEntity | null {
+    if (this.possessedId === null) return null;
+    return this.findCreatureById(this.possessedId);
+  }
+
+  /**
+   * Randomly assigns the player to an alive creature in the ecosystem
+   * (random species when both exist, then random individual).
+   */
+  possessRandom(): boolean {
+    const aliveHerbivores: CreatureEntity[] = [];
+    for (let i = 0; i < this.herbivores.length; i++) {
+      if (this.herbivores[i].alive) aliveHerbivores.push(this.herbivores[i]);
+    }
+
+    const aliveCarnivores: CreatureEntity[] = [];
+    for (let i = 0; i < this.carnivores.length; i++) {
+      if (this.carnivores[i].alive) aliveCarnivores.push(this.carnivores[i]);
+    }
+
+    let pool: CreatureEntity[] = [];
+    if (aliveHerbivores.length > 0 && aliveCarnivores.length > 0) {
+      pool = Math.random() < 0.5 ? aliveHerbivores : aliveCarnivores;
+    } else if (aliveHerbivores.length > 0) {
+      pool = aliveHerbivores;
+    } else if (aliveCarnivores.length > 0) {
+      pool = aliveCarnivores;
+    }
+
+    if (pool.length === 0) return false;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    return this.possessById(chosen.id);
+  }
+
+  private possessById(id: number): boolean {
+    const target = this.findCreatureById(id);
+    if (!target || !target.alive) return false;
+
+    this.clearPlayerFlag();
+    target.playerControlled = true;
+    this.possessedId = target.id;
+    this.playerScore = 0;
+    this.activeTool = 'observe';
+    if (this.status === 'idle') {
+      this.status = 'running';
+    }
+    return true;
+  }
+
+  releasePossession(): void {
+    this.clearPlayerFlag();
+    this.possessedId = null;
+    this.playerInput = { forward: 0, turn: 0, sprint: false };
+  }
+
+  /**
+   * Executes the currently selected Ecosystem Keeper tool at world (x, z).
+   */
+  applyKeeperTool(x: number, z: number): boolean {
+    const cost = KEEPER_TOOL_COSTS[this.activeTool];
+    if (this.bioEnergy < cost) return false;
+
+    switch (this.activeTool) {
+      case 'observe':
+        return false;
+      case 'plantFood': {
+        const created = this.environment.addPlantAt(
+          x,
+          z,
+          this.terrain,
+          this.config.plantRegrowDelay,
+          this.rng
+        );
+        if (!created) return false;
+        this.bioEnergy -= cost;
+        this.availablePlantCount += 1;
+        return true;
+      }
+      case 'spawnHerbivore': {
+        const herbivore = this.factory.createHerbivore(this.terrain, this.rng, {
+          x,
+          z,
+        });
+        this.herbivores.push(herbivore);
+        this.bioEnergy -= cost;
+        return true;
+      }
+      case 'spawnCarnivore': {
+        const carnivore = this.factory.createCarnivore(this.terrain, this.rng, {
+          x,
+          z,
+        });
+        this.carnivores.push(carnivore);
+        this.bioEnergy -= cost;
+        return true;
+      }
+      case 'ping': {
+        this.activePing = {
+          x,
+          y: this.terrain.getHeightAt(x, z),
+          z,
+          remaining: 8.0,
+          duration: 8.0,
+        };
+        this.bioEnergy -= cost;
+        return true;
+      }
+    }
   }
 
   start(): void {
@@ -131,14 +281,14 @@ export class SimulationEngine {
     this.status = autoStart ? 'running' : 'idle';
   }
 
-  /**
-   * Advances simulation with fixed-timestep accumulator.
-   */
   update(frameDtSeconds: number): void {
     if (this.status !== 'running') return;
 
     const clampedDt = Math.min(frameDtSeconds, 0.1) * this.speed;
-    this.accumulator = Math.min(MAX_ACCUMULATOR * this.speed, this.accumulator + clampedDt);
+    this.accumulator = Math.min(
+      MAX_ACCUMULATOR * this.speed,
+      this.accumulator + clampedDt
+    );
 
     while (this.accumulator >= FIXED_DT) {
       this.step(FIXED_DT);
@@ -157,6 +307,20 @@ export class SimulationEngine {
       if (this.carnivores[i].alive) aliveCarnivores++;
     }
 
+    const possessedEntity = this.getPossessedEntity();
+    const possessed: PossessedSnapshot | null = possessedEntity
+      ? {
+          id: possessedEntity.id,
+          type: possessedEntity.type,
+          energy: possessedEntity.energy,
+          maxEnergy: possessedEntity.maxEnergy,
+          hunger: possessedEntity.hunger,
+          state: possessedEntity.state,
+          alive: possessedEntity.alive,
+          score: this.playerScore,
+        }
+      : null;
+
     return {
       status: this.status,
       speed: this.speed,
@@ -174,6 +338,12 @@ export class SimulationEngine {
       totalPreyCaught: this.totalPreyCaught,
       starvedCount: this.starvedCount,
       fps,
+      bioEnergy: this.bioEnergy,
+      maxBioEnergy: MAX_BIO_ENERGY,
+      activeTool: this.activeTool,
+      possessed,
+      ecosystemAliveSeconds: this.ecosystemAliveSeconds,
+      ecosystemExtinct: this.ecosystemExtinct,
     };
   }
 
@@ -216,12 +386,33 @@ export class SimulationEngine {
     this.totalEatenPlants = 0;
     this.totalPreyCaught = 0;
     this.starvedCount = 0;
+    this.bioEnergy = MAX_BIO_ENERGY;
+    this.activePing = null;
+    this.possessedId = null;
+    this.playerScore = 0;
+    this.playerInput = { forward: 0, turn: 0, sprint: false };
+    this.ecosystemAliveSeconds = 0;
+    this.ecosystemExtinct = false;
     this.worldVersion += 1;
   }
 
   private step(dt: number): void {
     this.elapsedTime += dt;
     this.tickCount += 1;
+
+    // Bio-Energy regeneration
+    this.bioEnergy = Math.min(
+      MAX_BIO_ENERGY,
+      this.bioEnergy + BIO_ENERGY_REGEN_PER_SEC * dt
+    );
+
+    // Update ping timer
+    if (this.activePing) {
+      this.activePing.remaining -= dt;
+      if (this.activePing.remaining <= 0) {
+        this.activePing = null;
+      }
+    }
 
     // 1. Update plant regrowth & rebuild dynamic spatial grids
     this.availablePlantCount = this.environment.update(dt);
@@ -235,69 +426,131 @@ export class SimulationEngine {
     }
 
     this.herbivoreGrid.clear();
+    let aliveHerbivores = 0;
     for (let i = 0; i < this.herbivores.length; i++) {
       if (this.herbivores[i].alive) {
         this.herbivoreGrid.insert(this.herbivores[i]);
+        aliveHerbivores++;
       }
     }
 
     this.carnivoreGrid.clear();
+    let aliveCarnivores = 0;
     for (let i = 0; i < this.carnivores.length; i++) {
       if (this.carnivores[i].alive) {
         this.carnivoreGrid.insert(this.carnivores[i]);
+        aliveCarnivores++;
       }
     }
 
     // 2. Evaluate decisions + movement
-    const counters = { eatenPlants: 0, preyCaught: 0 };
+    const counters = { eatenPlants: 0, preyCaught: 0, playerScored: 0 };
 
     for (let i = 0; i < this.herbivores.length; i++) {
       const h = this.herbivores[i];
       if (!h.alive) continue;
-      const intent = this.interactionSystem.evaluateHerbivore(
-        h,
-        this.plantGrid,
-        this.carnivoreGrid,
-        this.rng,
-        dt,
-        counters
-      );
-      this.movementSystem.stepCreature(
-        h,
-        intent,
-        this.terrain,
-        this.treeGrid,
-        dt
-      );
+      if (h.playerControlled) {
+        this.movementSystem.stepPlayerCreature(
+          h,
+          this.playerInput,
+          this.terrain,
+          this.treeGrid,
+          dt
+        );
+        this.interactionSystem.resolvePlayerInteractions(
+          h,
+          this.plantGrid,
+          this.herbivoreGrid,
+          counters
+        );
+      } else {
+        const intent = this.interactionSystem.evaluateHerbivore(
+          h,
+          this.plantGrid,
+          this.carnivoreGrid,
+          this.activePing,
+          this.rng,
+          dt,
+          counters
+        );
+        this.movementSystem.stepCreature(
+          h,
+          intent,
+          this.terrain,
+          this.treeGrid,
+          dt
+        );
+      }
     }
 
     for (let i = 0; i < this.carnivores.length; i++) {
       const c = this.carnivores[i];
       if (!c.alive) continue;
-      const intent = this.interactionSystem.evaluateCarnivore(
-        c,
-        this.herbivoreGrid,
-        this.rng,
-        dt,
-        counters
-      );
-      this.movementSystem.stepCreature(
-        c,
-        intent,
-        this.terrain,
-        this.treeGrid,
-        dt
-      );
+      if (c.playerControlled) {
+        this.movementSystem.stepPlayerCreature(
+          c,
+          this.playerInput,
+          this.terrain,
+          this.treeGrid,
+          dt
+        );
+        this.interactionSystem.resolvePlayerInteractions(
+          c,
+          this.plantGrid,
+          this.herbivoreGrid,
+          counters
+        );
+      } else {
+        const intent = this.interactionSystem.evaluateCarnivore(
+          c,
+          this.herbivoreGrid,
+          this.rng,
+          dt,
+          counters
+        );
+        this.movementSystem.stepCreature(
+          c,
+          intent,
+          this.terrain,
+          this.treeGrid,
+          dt
+        );
+      }
     }
 
     this.totalEatenPlants += counters.eatenPlants;
     this.totalPreyCaught += counters.preyCaught;
+    this.playerScore += counters.playerScored;
 
     // 3. Metabolism & starvation
     this.starvedCount += this.metabolismSystem.step(this.herbivores, dt);
     this.starvedCount += this.metabolismSystem.step(this.carnivores, dt);
 
-    // 4. Atmosphere clock
+    // 4. Ecosystem balance timer
+    if (aliveHerbivores > 0 && aliveCarnivores > 0) {
+      this.ecosystemAliveSeconds += dt;
+      this.ecosystemExtinct = false;
+    } else {
+      this.ecosystemExtinct = true;
+    }
+
+    // 5. Atmosphere clock
     this.dayNight.update(dt);
+  }
+
+  private findCreatureById(id: number): CreatureEntity | null {
+    for (let i = 0; i < this.herbivores.length; i++) {
+      if (this.herbivores[i].id === id) return this.herbivores[i];
+    }
+    for (let i = 0; i < this.carnivores.length; i++) {
+      if (this.carnivores[i].id === id) return this.carnivores[i];
+    }
+    return null;
+  }
+
+  private clearPlayerFlag(): void {
+    if (this.possessedId === null) return;
+    const prev = this.findCreatureById(this.possessedId);
+    if (prev) prev.playerControlled = false;
   }
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { PlantEntity } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
-import type { EnvironmentSystem } from '../world/EnvironmentSystem';
+import { MAX_PLANTS_CAPACITY, type EnvironmentSystem } from '../world/EnvironmentSystem';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
 
 /**
@@ -111,36 +111,34 @@ export class VegetationRenderer {
       this.group.add(this.grassMesh);
     }
 
-    // 4. Edible Plant Organisms
-    if (env.plants.length > 0) {
-      const count = env.plants.length;
-      const leafGeom = new THREE.IcosahedronGeometry(0.55, 0);
-      leafGeom.translate(0, 0.35, 0);
-      const leafMat = new THREE.MeshStandardMaterial({
-        color: 0x3eb049,
-        roughness: 0.78,
-        flatShading: true,
-      });
-      this.plantLeafMesh = new THREE.InstancedMesh(leafGeom, leafMat, count);
-      this.plantLeafMesh.castShadow = true;
-      this.plantLeafMesh.receiveShadow = true;
-      this.plantLeafMesh.frustumCulled = false;
+    // 4. Edible Plant Organisms (fixed max capacity for dynamic Keeper planting)
+    const plantCap = Math.max(MAX_PLANTS_CAPACITY, env.plants.length);
+    const leafGeom = new THREE.IcosahedronGeometry(0.55, 0);
+    leafGeom.translate(0, 0.35, 0);
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: 0x3eb049,
+      roughness: 0.78,
+      flatShading: true,
+    });
+    this.plantLeafMesh = new THREE.InstancedMesh(leafGeom, leafMat, plantCap);
+    this.plantLeafMesh.castShadow = true;
+    this.plantLeafMesh.receiveShadow = true;
+    this.plantLeafMesh.frustumCulled = false;
 
-      const berryGeom = new THREE.OctahedronGeometry(0.24, 0);
-      berryGeom.translate(0, 0.68, 0);
-      const berryMat = new THREE.MeshStandardMaterial({
-        color: 0xf4c430,
-        emissive: 0x453200,
-        roughness: 0.45,
-        flatShading: true,
-      });
-      this.plantBerryMesh = new THREE.InstancedMesh(berryGeom, berryMat, count);
-      this.plantBerryMesh.castShadow = false;
-      this.plantBerryMesh.frustumCulled = false;
+    const berryGeom = new THREE.OctahedronGeometry(0.24, 0);
+    berryGeom.translate(0, 0.68, 0);
+    const berryMat = new THREE.MeshStandardMaterial({
+      color: 0xf4c430,
+      emissive: 0x453200,
+      roughness: 0.45,
+      flatShading: true,
+    });
+    this.plantBerryMesh = new THREE.InstancedMesh(berryGeom, berryMat, plantCap);
+    this.plantBerryMesh.castShadow = false;
+    this.plantBerryMesh.frustumCulled = false;
 
-      this.group.add(this.plantLeafMesh, this.plantBerryMesh);
-      this.syncPlants(env.plants);
-    }
+    this.group.add(this.plantLeafMesh, this.plantBerryMesh);
+    this.syncPlants(env.plants);
   }
 
   /**
@@ -244,7 +242,11 @@ export class VegetationRenderer {
   syncPlants(plants: PlantEntity[]): void {
     if (!this.plantLeafMesh || !this.plantBerryMesh) return;
 
-    for (let i = 0; i < plants.length; i++) {
+    const count = Math.min(plants.length, this.plantLeafMesh.instanceMatrix.count);
+    this.plantLeafMesh.count = count;
+    this.plantBerryMesh.count = count;
+
+    for (let i = 0; i < count; i++) {
       const p = plants[i];
       if (p.available) {
         this.dummy.position.set(p.x, p.y - 0.05, p.z);

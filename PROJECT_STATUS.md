@@ -14,6 +14,7 @@
 - [x] Steering movement with tree avoidance, boundary containment, and terrain height clamping (`MovementSystem`)
 - [x] Grazing, predator-prey hunting, fleeing, hunger, energy drain, and starvation (`InteractionSystem`, `MetabolismSystem`)
 - [x] Start / Pause / Resume / Reset / New Seed / Speed (`1x`, `2x`, `4x`) / Day-Night UI & live telemetry (`ControlBar`, `HudOverlay`)
+- [x] Hybrid Playable Mode: 3rd-person Creature Possession (`WASD` + `Shift` + follow camera + Energy/Hunger/Score HUD) and Bio-Energy Ecosystem Keeper tools (Plant Bush, Spawn Herbivore/Carnivore, Lure Ping, Balance Timer)
 
 ## Incomplete / Future Features (Deferred to Later Phases)
 - Phase 2: Genetic representation, inheritance, mutations, reproduction, generation tracking
@@ -40,9 +41,9 @@
 
 ## Testing Results
 - `npm run typecheck` (`tsc --noEmit`): **Passed** (0 errors).
-- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in 2.21s, 50 modules transformed).
-- Headless open-world `SimulationEngine` 2,700-tick (90s) verification (`verify_sim.ts`): **Passed** (`415` plants grazed, `26` prey caught, `253.1 ms` total CPU time, distant coordinate `(-12500, 9800)` / chunk `(-180, 145)` determinism verified, clean pause/reset).
-- Live browser WebGL inspection via `chrome_devtools` MCP: **Not completed** (Chrome remote debugging / `DevToolsActivePort` not active on host). Run `npm run dev` and open `http://localhost:5173/` to inspect WebGL visuals directly.
+- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in 2.15s, 50 modules transformed).
+- Headless hybrid gameplay & open-world `SimulationEngine` verification (`verify_sim.ts`): **Passed** (Keeper tools spawned 1 plant, 1 herbivore, 1 carnivore + ping; `WASD` possession moved `9.59` units in 2s; 90s run grazed `389` plants, caught `34` prey, tracked `92s` balance timer).
+- Live browser WebGL inspection via `chrome_devtools` MCP: **Not completed** (Chrome remote debugging / `DevToolsActivePort` not active on host). Run `npm run dev` and open `http://localhost:5173/` to play and inspect WebGL visuals directly.
 
 ## Next Recommended Task
 - Verify Phase 1 build and live browser behavior, then await user approval for **Phase 2 — Genetic System and Reproduction**.

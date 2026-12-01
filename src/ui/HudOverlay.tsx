@@ -2,6 +2,8 @@ import type { SimStats } from '../types/simulation';
 
 interface HudOverlayProps {
   stats: SimStats;
+  onPlayRandom: () => void;
+  onExitPossession: () => void;
 }
 
 function formatClock(timeOfDay: number): string {
@@ -17,13 +19,19 @@ function formatElapsed(seconds: number): string {
   return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
-export function HudOverlay({ stats }: HudOverlayProps) {
+export function HudOverlay({
+  stats,
+  onPlayRandom,
+  onExitPossession,
+}: HudOverlayProps) {
+  const possessed = stats.possessed;
+
   return (
     <div className="hud-top">
       <div className="hud-card">
         <div className="brand-title">Echoes of Evolution</div>
         <div className="brand-subtitle">
-          Phase 1 · Foundation &amp; Living Ecosystem
+          Phase 1 · Open-World Ecosystem &amp; Hybrid Play
         </div>
         <div className="meta-row">
           <span className="meta-item">
@@ -34,7 +42,7 @@ export function HudOverlay({ stats }: HudOverlayProps) {
             <strong>{formatClock(stats.timeOfDay)}</strong>
           </span>
           <span className="meta-item">
-            Sim Time: <strong>{formatElapsed(stats.elapsedTime)}</strong>
+            Sim: <strong>{formatElapsed(stats.elapsedTime)}</strong>
           </span>
           <span className="meta-item">
             FPS: <strong>{stats.fps}</strong>
@@ -43,7 +51,98 @@ export function HudOverlay({ stats }: HudOverlayProps) {
             Seed: <strong>{stats.seed}</strong>
           </span>
         </div>
+
+        <div
+          className={`balance-badge ${stats.ecosystemExtinct ? 'balance-badge-warn' : ''}`}
+        >
+          {stats.ecosystemExtinct
+            ? `Species Extinct! Balance Survived: ${formatElapsed(stats.ecosystemAliveSeconds)}`
+            : `Ecosystem Balance: ${formatElapsed(stats.ecosystemAliveSeconds)}`}
+        </div>
       </div>
+
+      {possessed && (
+        <div className="hud-card possess-card">
+          <div className="possess-header">
+            <span className="possess-title">
+              Playing as{' '}
+              {possessed.type === 'herbivore' ? 'Herbivore' : 'Carnivore'}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '3px 8px', fontSize: '11px' }}
+              onClick={onExitPossession}
+            >
+              Exit (Esc)
+            </button>
+          </div>
+
+          <div className="bar-wrap">
+            <div className="bar-label-row">
+              <span>Energy</span>
+              <span>
+                {Math.round(possessed.energy)} / {possessed.maxEnergy}
+              </span>
+            </div>
+            <div className="bar-track">
+              <div
+                className="bar-fill bar-energy"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (possessed.energy / possessed.maxEnergy) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="bar-wrap">
+            <div className="bar-label-row">
+              <span>Hunger</span>
+              <span>{Math.round(possessed.hunger)}%</span>
+            </div>
+            <div className="bar-track">
+              <div
+                className="bar-fill bar-hunger"
+                style={{
+                  width: `${Math.max(0, Math.min(100, possessed.hunger))}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="stat-line" style={{ fontSize: '12px', marginTop: '4px' }}>
+            <span className="stat-label">
+              {possessed.type === 'herbivore' ? 'Plants Grazed' : 'Prey Caught'}
+            </span>
+            <span className="stat-value">{possessed.score}</span>
+          </div>
+
+          {!possessed.alive && (
+            <div className="possess-dead">
+              <span>Perished!</span>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '4px 8px', fontSize: '11px' }}
+                  disabled={stats.herbivoreCount + stats.carnivoreCount === 0}
+                  onClick={onPlayRandom}
+                >
+                  Respawn Random
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 8px', fontSize: '11px' }}
+                  onClick={onExitPossession}
+                >
+                  Keeper
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="hud-card stats-card">
         <div className="stats-heading">Ecosystem Population</div>
@@ -85,6 +184,20 @@ export function HudOverlay({ stats }: HudOverlayProps) {
         <div className="stat-line">
           <span className="stat-label">Starvations</span>
           <span className="stat-value">{stats.starvedCount}</span>
+        </div>
+
+        <div className="stat-divider" />
+
+        <div className="stats-heading">Creature Survival Mode</div>
+        <div className="quick-play-row">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={stats.herbivoreCount + stats.carnivoreCount === 0}
+            onClick={onPlayRandom}
+          >
+            Play Random Creature
+          </button>
         </div>
       </div>
     </div>

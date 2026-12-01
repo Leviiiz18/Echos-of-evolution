@@ -11,9 +11,12 @@ export class OrganismFactory {
 
   createHerbivore(
     terrain: TerrainGenerator,
-    rng: SeededRandom
+    rng: SeededRandom,
+    atPos?: { x: number; z: number }
   ): CreatureEntity {
-    const pos = this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
+    const pos = atPos
+      ? { x: atPos.x, y: terrain.getHeightAt(atPos.x, atPos.z), z: atPos.z }
+      : this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
     const heading = rng.range(0, Math.PI * 2);
 
     return {
@@ -42,14 +45,18 @@ export class OrganismFactory {
       alive: true,
       age: 0,
       stridePhase: rng.range(0, Math.PI * 2),
+      playerControlled: false,
     };
   }
 
   createCarnivore(
     terrain: TerrainGenerator,
-    rng: SeededRandom
+    rng: SeededRandom,
+    atPos?: { x: number; z: number }
   ): CreatureEntity {
-    const pos = this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
+    const pos = atPos
+      ? { x: atPos.x, y: terrain.getHeightAt(atPos.x, atPos.z), z: atPos.z }
+      : this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
     const heading = rng.range(0, Math.PI * 2);
 
     return {
@@ -78,6 +85,7 @@ export class OrganismFactory {
       alive: true,
       age: 0,
       stridePhase: rng.range(0, Math.PI * 2),
+      playerControlled: false,
     };
   }
 

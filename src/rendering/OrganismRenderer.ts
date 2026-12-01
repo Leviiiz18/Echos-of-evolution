@@ -39,6 +39,8 @@ export class OrganismRenderer {
   private readonly eyeGeom: THREE.BufferGeometry;
   private readonly eyeMat: THREE.MeshStandardMaterial;
 
+  private readonly playerRing: THREE.Mesh;
+
   constructor() {
     // Herbivore shared assets (graceful tan/cream grazer)
     this.herbBodyGeom = new THREE.BoxGeometry(0.68, 0.55, 1.18);
@@ -97,6 +99,20 @@ export class OrganismRenderer {
       this.carnAccentMat,
       this.eyeMat
     );
+
+    const ringGeom = new THREE.RingGeometry(0.95, 1.3, 28);
+    ringGeom.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x58e6ff,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.playerRing = new THREE.Mesh(ringGeom, ringMat);
+    this.playerRing.visible = false;
+    this.sharedGeometries.push(ringGeom);
+    this.sharedMaterials.push(ringMat);
+    this.group.add(this.playerRing);
   }
 
   clearRigs(): void {
@@ -107,6 +123,7 @@ export class OrganismRenderer {
   }
 
   sync(herbivores: CreatureEntity[], carnivores: CreatureEntity[]): void {
+    this.playerRing.visible = false;
     this.syncList(herbivores);
     this.syncList(carnivores);
   }
@@ -129,8 +146,16 @@ export class OrganismRenderer {
           c.type === 'herbivore'
             ? this.createHerbivoreRig()
             : this.createCarnivoreRig();
+        rig.root.traverse((obj) => {
+          obj.userData.creatureId = c.id;
+        });
         this.rigs.set(c.id, rig);
         this.group.add(rig.root);
+      }
+
+      if (c.playerControlled) {
+        this.playerRing.visible = true;
+        this.playerRing.position.set(c.x, c.y + 0.1, c.z);
       }
 
       rig.root.position.set(c.x, c.y, c.z);

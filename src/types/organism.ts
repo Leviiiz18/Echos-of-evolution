@@ -49,6 +49,7 @@ export interface CreatureEntity extends SpatialItem {
   alive: boolean;
   age: number;
   stridePhase: number;
+  playerControlled: boolean;
 }
 
 export interface TreeObstacle extends SpatialItem {

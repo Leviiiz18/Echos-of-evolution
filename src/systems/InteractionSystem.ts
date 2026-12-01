@@ -1,10 +1,12 @@
 import type { SeededRandom } from '../engine/Random';
 import type { SpatialGrid } from '../engine/SpatialGrid';
 import type { CreatureEntity, PlantEntity } from '../types/organism';
+import type { PingBeacon } from '../types/simulation';
 
 export interface InteractionCounters {
   eatenPlants: number;
   preyCaught: number;
+  playerScored: number;
 }
 
 export interface SteeringIntent {
@@ -13,13 +15,15 @@ export interface SteeringIntent {
 }
 
 /**
- * Evaluates sensory queries and resolves grazing and predator-prey interactions.
+ * Evaluates sensory queries and resolves grazing and predator-prey interactions
+ * for both autonomous AI and player-possessed creatures.
  */
 export class InteractionSystem {
   evaluateHerbivore(
     herbivore: CreatureEntity,
     plantGrid: SpatialGrid<PlantEntity>,
     carnivoreGrid: SpatialGrid<CreatureEntity>,
+    ping: PingBeacon | null,
     rng: SeededRandom,
     dt: number,
     counters: InteractionCounters
@@ -58,18 +62,7 @@ export class InteractionSystem {
         const plant = nearestPlant.item;
         const catchSq = herbivore.catchRadius * herbivore.catchRadius;
         if (nearestPlant.distanceSq <= catchSq) {
-          // Consume plant
-          plant.available = false;
-          plant.regrowTimer = plant.regrowDuration;
-          herbivore.energy = Math.min(
-            herbivore.maxEnergy,
-            herbivore.energy + plant.energyValue
-          );
-          herbivore.hunger = Math.max(0, herbivore.hunger - 52);
-          herbivore.state = 'wander';
-          herbivore.targetId = null;
-          counters.eatenPlants += 1;
-
+          this.consumePlant(herbivore, plant, counters);
           return {
             desiredHeading: herbivore.heading,
             targetSpeed: herbivore.maxSpeed * 0.25,
@@ -88,7 +81,22 @@ export class InteractionSystem {
       }
     }
 
-    // 3. Default smooth wander
+    // 3. Optional Keeper herd-lure ping attraction
+    if (ping && ping.remaining > 0) {
+      const dx = ping.x - herbivore.x;
+      const dz = ping.z - herbivore.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > 16 && distSq < 110 * 110) {
+        herbivore.state = 'seekFood';
+        herbivore.targetId = null;
+        return {
+          desiredHeading: Math.atan2(dx, dz),
+          targetSpeed: herbivore.maxSpeed * 0.72,
+        };
+      }
+    }
+
+    // 4. Default smooth wander
     herbivore.state = 'wander';
     herbivore.targetId = null;
     herbivore.wanderAngle += rng.range(-1.6, 1.6) * dt;
@@ -130,15 +138,7 @@ export class InteractionSystem {
       const prey = nearestPrey.item;
       const catchSq = carnivore.catchRadius * carnivore.catchRadius;
       if (nearestPrey.distanceSq <= catchSq) {
-        // Capture prey
-        prey.alive = false;
-        prey.speed = 0;
-        carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 75);
-        carnivore.hunger = Math.max(0, carnivore.hunger - 65);
-        carnivore.state = 'rest';
-        carnivore.targetId = null;
-        counters.preyCaught += 1;
-
+        this.capturePrey(carnivore, prey, counters);
         return {
           desiredHeading: carnivore.heading,
           targetSpeed: carnivore.maxSpeed * 0.15,
@@ -164,5 +164,72 @@ export class InteractionSystem {
       desiredHeading: carnivore.wanderAngle,
       targetSpeed: carnivore.maxSpeed * 0.56,
     };
+  }
+
+  /**
+   * Resolves grazing or hunting for a player-possessed creature when it walks
+   * into catch range of food or prey.
+   */
+  resolvePlayerInteractions(
+    player: CreatureEntity,
+    plantGrid: SpatialGrid<PlantEntity>,
+    herbivoreGrid: SpatialGrid<CreatureEntity>,
+    counters: InteractionCounters
+  ): void {
+    const reach = player.catchRadius + 0.7;
+    if (player.type === 'herbivore') {
+      const plantHit = plantGrid.findNearest(
+        player.x,
+        player.z,
+        reach,
+        (p) => p.available
+      );
+      if (plantHit) {
+        this.consumePlant(player, plantHit.item, counters);
+        counters.playerScored += 1;
+      }
+    } else {
+      const preyHit = herbivoreGrid.findNearest(
+        player.x,
+        player.z,
+        reach,
+        (h) => h.alive && h.id !== player.id
+      );
+      if (preyHit) {
+        this.capturePrey(player, preyHit.item, counters);
+        counters.playerScored += 1;
+      }
+    }
+  }
+
+  private consumePlant(
+    herbivore: CreatureEntity,
+    plant: PlantEntity,
+    counters: InteractionCounters
+  ): void {
+    plant.available = false;
+    plant.regrowTimer = plant.regrowDuration;
+    herbivore.energy = Math.min(
+      herbivore.maxEnergy,
+      herbivore.energy + plant.energyValue
+    );
+    herbivore.hunger = Math.max(0, herbivore.hunger - 52);
+    herbivore.state = 'wander';
+    herbivore.targetId = null;
+    counters.eatenPlants += 1;
+  }
+
+  private capturePrey(
+    carnivore: CreatureEntity,
+    prey: CreatureEntity,
+    counters: InteractionCounters
+  ): void {
+    prey.alive = false;
+    prey.speed = 0;
+    carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 75);
+    carnivore.hunger = Math.max(0, carnivore.hunger - 65);
+    carnivore.state = 'rest';
+    carnivore.targetId = null;
+    counters.preyCaught += 1;
   }
 }

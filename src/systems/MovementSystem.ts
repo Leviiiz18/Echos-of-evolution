@@ -1,5 +1,6 @@
 import type { SpatialGrid } from '../engine/SpatialGrid';
 import type { CreatureEntity, TreeObstacle } from '../types/organism';
+import type { PlayerInput } from '../types/simulation';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
 import type { SteeringIntent } from './InteractionSystem';
 
@@ -90,5 +91,71 @@ export class MovementSystem {
     creature.z = nextZ;
     creature.y = terrain.getHeightAt(nextX, nextZ);
     creature.stridePhase += creature.speed * dt * 1.45;
+  }
+
+  /**
+   * Direct player steering for a possessed creature (WASD + sprint).
+   * Obeys identical tree collisions and terrain height clamping.
+   */
+  stepPlayerCreature(
+    creature: CreatureEntity,
+    input: PlayerInput,
+    terrain: TerrainGenerator,
+    treeGrid: SpatialGrid<TreeObstacle>,
+    dt: number
+  ): void {
+    if (!creature.alive) return;
+
+    // A = +turn (CCW left), D = -turn (CW right) matching heading atan2(dx, dz)
+    creature.heading = normalizeAngle(
+      creature.heading + input.turn * creature.turnRate * 0.9 * dt
+    );
+
+    const sprintBoost = input.sprint && creature.energy > 12 ? 1.24 : 1.0;
+    const targetSpeed =
+      input.forward > 0
+        ? creature.maxSpeed * sprintBoost * input.forward
+        : input.forward < 0
+          ? creature.maxSpeed * 0.45 * input.forward
+          : 0;
+
+    const accel = 18 * dt;
+    if (creature.speed < targetSpeed) {
+      creature.speed = Math.min(targetSpeed, creature.speed + accel);
+    } else {
+      creature.speed = Math.max(targetSpeed, creature.speed - accel);
+    }
+
+    creature.state =
+      Math.abs(creature.speed) > 0.4
+        ? creature.type === 'carnivore'
+          ? 'hunt'
+          : 'seekFood'
+        : 'rest';
+
+    let nextX = creature.x + Math.sin(creature.heading) * creature.speed * dt;
+    let nextZ = creature.z + Math.cos(creature.heading) * creature.speed * dt;
+
+    // Slide cleanly around tree trunks
+    treeGrid.queryRadius(nextX, nextZ, 3.2, this.nearbyTrees);
+    for (let i = 0; i < this.nearbyTrees.length; i++) {
+      const tree = this.nearbyTrees[i];
+      const dx = nextX - tree.x;
+      const dz = nextZ - tree.z;
+      const distSq = dx * dx + dz * dz;
+      const minDist = tree.radius + 0.7;
+      if (distSq > 0.0001 && distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
+        nextX = tree.x + (dx / dist) * minDist;
+        nextZ = tree.z + (dz / dist) * minDist;
+      }
+    }
+
+    creature.vx = Math.sin(creature.heading) * creature.speed;
+    creature.vz = Math.cos(creature.heading) * creature.speed;
+    creature.x = nextX;
+    creature.z = nextZ;
+    creature.y = terrain.getHeightAt(nextX, nextZ);
+    creature.stridePhase += Math.abs(creature.speed) * dt * 1.45;
   }
 }

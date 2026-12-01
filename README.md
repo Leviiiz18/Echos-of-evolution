@@ -14,7 +14,9 @@ A browser-based 3D artificial-life ecosystem simulation built with **Three.js**,
   - **Plants:** Nutritional food nodes that deplete when grazed and regrow over time.
   - **Herbivores:** Wander, detect and flee nearby predators, seek and graze plants, and manage hunger/energy.
   - **Carnivores:** Patrol, hunt nearby herbivores when hungry, rest when satiated, and manage hunger/energy.
-- Fixed-timestep simulation engine decoupled from Three.js rendering, using an unbounded 2D `SpatialGrid` hash.
+- **Hybrid Playable Modes (Phase 1 Interactive Layer):**
+  - **3rd-Person Creature Possession:** Click **Play Random Creature** to be randomly assigned a living Herbivore or Carnivore, control it with `WASD`/Arrow keys + `Shift` sprint, graze plants or hunt prey, and survive with a smooth 3rd-person follow camera (`Esc` to exit).
+  - **Ecosystem Keeper Tools:** Use regenerating **Bio-Energy** (`[2]` Plant Bush, `[3]` +Herbivore, `[4]` +Carnivore, `[5]` Lure Ping) by clicking anywhere on the 3D terrain, and track your **Ecosystem Balance** survival timer.
 - Live HUD telemetry and Start / Pause / Resume / Reset / New Seed / Speed (`1x`, `2x`, `4x`) / Day-Night controls.
 
 ## Setup & Execution
