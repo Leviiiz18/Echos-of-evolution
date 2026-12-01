@@ -21,16 +21,18 @@ import { SpatialGrid } from './SpatialGrid';
 
 export const DEFAULT_SIM_CONFIG: SimConfig = {
   seed: 4201,
-  worldHalfSize: 85,
-  terrainSegments: 128,
-  maxHeight: 9.5,
-  initialPlants: 150,
+  chunkSize: 64,
+  chunkSegments: 24,
+  viewChunkRadius: 4,
+  ecosystemRadius: 210,
+  maxHeight: 16,
+  initialPlants: 420,
   plantRegrowDelay: 10,
-  initialHerbivores: 32,
-  initialCarnivores: 6,
-  treeCount: 46,
-  rockCount: 38,
-  grassCount: 1600,
+  initialHerbivores: 56,
+  initialCarnivores: 10,
+  treesPerChunk: 9,
+  rocksPerChunk: 7,
+  grassPerChunk: 140,
   dayDurationSeconds: 90,
   enableDayNight: true,
 };
@@ -181,27 +183,20 @@ export class SimulationEngine {
 
     this.terrain = new TerrainGenerator(
       seed,
-      this.config.worldHalfSize,
-      this.config.terrainSegments,
+      this.config.ecosystemRadius,
       this.config.maxHeight
     );
 
-    this.environment.populate(this.terrain, this.config, this.rng);
+    this.environment.populateEcosystem(this.terrain, this.config, this.rng);
     this.dayNight.reset(this.config.enableDayNight);
 
-    this.plantGrid = new SpatialGrid<PlantEntity>(this.config.worldHalfSize, 10);
-    this.herbivoreGrid = new SpatialGrid<CreatureEntity>(
-      this.config.worldHalfSize,
-      10
-    );
-    this.carnivoreGrid = new SpatialGrid<CreatureEntity>(
-      this.config.worldHalfSize,
-      10
-    );
-    this.treeGrid = new SpatialGrid<TreeObstacle>(this.config.worldHalfSize, 8);
+    this.plantGrid = new SpatialGrid<PlantEntity>(12);
+    this.herbivoreGrid = new SpatialGrid<CreatureEntity>(12);
+    this.carnivoreGrid = new SpatialGrid<CreatureEntity>(12);
+    this.treeGrid = new SpatialGrid<TreeObstacle>(10);
 
-    for (let i = 0; i < this.environment.trees.length; i++) {
-      this.treeGrid.insert(this.environment.trees[i]);
+    for (let i = 0; i < this.environment.ecosystemTrees.length; i++) {
+      this.treeGrid.insert(this.environment.ecosystemTrees[i]);
     }
 
     this.herbivores = [];

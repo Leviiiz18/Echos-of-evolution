@@ -13,7 +13,7 @@ export class OrganismFactory {
     terrain: TerrainGenerator,
     rng: SeededRandom
   ): CreatureEntity {
-    const pos = this.pickSpawnPoint(terrain, rng, terrain.walkableRadius * 0.85);
+    const pos = this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
     const heading = rng.range(0, Math.PI * 2);
 
     return {
@@ -49,7 +49,7 @@ export class OrganismFactory {
     terrain: TerrainGenerator,
     rng: SeededRandom
   ): CreatureEntity {
-    const pos = this.pickSpawnPoint(terrain, rng, terrain.walkableRadius * 0.85);
+    const pos = this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
     const heading = rng.range(0, Math.PI * 2);
 
     return {
@@ -93,7 +93,7 @@ export class OrganismFactory {
       const z = Math.sin(angle) * r;
       const y = terrain.getHeightAt(x, z);
       const slope = terrain.getSlopeAt(x, z);
-      if (y >= 0.6 && slope < 0.38) {
+      if (slope < 0.38) {
         return { x, y, z };
       }
     }

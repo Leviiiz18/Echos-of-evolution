@@ -6,10 +6,10 @@
 ## Completed Features (Phase 1)
 - [x] Vite + React + TypeScript project scaffold
 - [x] Three.js WebGL scene, `OrbitControls`, resize handling, resource disposal
-- [x] Procedural heightmap terrain + vertex coloring + coastal water plane (`TerrainGenerator`, `TerrainMesh`)
-- [x] Lighting, soft shadows, atmospheric fog, and analytical `DayNightCycle` (`LightingManager`)
-- [x] Instanced vegetation (trees, rocks, grass tufts, regenerating edible plants) (`EnvironmentSystem`, `VegetationRenderer`)
-- [x] Uniform 2D `SpatialGrid` for fast neighbor/radius lookups
+- [x] Endless chunk-streamed procedural open-world terrain with analytical normals (`TerrainGenerator`, `TerrainMesh`)
+- [x] Camera-following shadows, atmospheric horizon fog, and analytical `DayNightCycle` (`LightingManager`)
+- [x] Chunk-deterministic instanced vegetation (trees, rocks, grass tufts) + 420 regenerating edible plants (`EnvironmentSystem`, `VegetationRenderer`)
+- [x] Unbounded 2D `SpatialGrid` hash for arbitrary open-world neighbor/radius lookups
 - [x] Three organism types: Plant, Herbivore, Carnivore (`OrganismFactory`, `OrganismRenderer`)
 - [x] Steering movement with tree avoidance, boundary containment, and terrain height clamping (`MovementSystem`)
 - [x] Grazing, predator-prey hunting, fleeing, hunger, energy drain, and starvation (`InteractionSystem`, `MetabolismSystem`)
@@ -40,9 +40,9 @@
 
 ## Testing Results
 - `npm run typecheck` (`tsc --noEmit`): **Passed** (0 errors).
-- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in 2.14s, 50 modules transformed).
-- Headless `SimulationEngine` 2,700-tick (90s) verification (`verify_sim.ts`): **Passed** (`149` plants grazed, `25` prey caught, `340.9 ms` total CPU time, clean pause/reset, zero `NaN`s).
-- Live browser WebGL inspection via `chrome_devtools` MCP: **Not completed** (Chrome remote debugging / `DevToolsActivePort` not active on host). Run `npm run dev` and open `http://localhost:5173/` to verify WebGL visuals and browser console directly.
+- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in 2.21s, 50 modules transformed).
+- Headless open-world `SimulationEngine` 2,700-tick (90s) verification (`verify_sim.ts`): **Passed** (`415` plants grazed, `26` prey caught, `253.1 ms` total CPU time, distant coordinate `(-12500, 9800)` / chunk `(-180, 145)` determinism verified, clean pause/reset).
+- Live browser WebGL inspection via `chrome_devtools` MCP: **Not completed** (Chrome remote debugging / `DevToolsActivePort` not active on host). Run `npm run dev` and open `http://localhost:5173/` to inspect WebGL visuals directly.
 
 ## Next Recommended Task
 - Verify Phase 1 build and live browser behavior, then await user approval for **Phase 2 — Genetic System and Reproduction**.

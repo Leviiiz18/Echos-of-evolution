@@ -1,36 +1,44 @@
 import type { SpatialItem } from '../types/organism';
 
+const KEY_OFFSET = 32768;
+
 /**
- * Uniform 2D spatial hash grid over the X/Z plane.
- * Pre-allocates cell buckets so per-tick rebuilds avoid GC pressure.
+ * Unbounded 2D spatial hash grid over the X/Z plane.
+ * Uses packed integer cell keys and reuses bucket arrays to avoid GC churn
+ * while supporting arbitrary open-world coordinates.
  */
 export class SpatialGrid<T extends SpatialItem> {
-  private readonly halfSize: number;
   private readonly cellSize: number;
-  private readonly gridDim: number;
-  private readonly cells: T[][];
+  private readonly buckets = new Map<number, T[]>();
+  private readonly activeBuckets: T[][] = [];
+  private readonly bucketPool: T[][] = [];
 
-  constructor(worldHalfSize: number, cellSize: number) {
-    this.halfSize = worldHalfSize;
+  constructor(cellSize: number) {
     this.cellSize = cellSize;
-    this.gridDim = Math.max(1, Math.ceil((worldHalfSize * 2) / cellSize));
-    const totalCells = this.gridDim * this.gridDim;
-    this.cells = new Array<T[]>(totalCells);
-    for (let i = 0; i < totalCells; i++) {
-      this.cells[i] = [];
-    }
   }
 
   clear(): void {
-    for (let i = 0; i < this.cells.length; i++) {
-      this.cells[i].length = 0;
+    for (let i = 0; i < this.activeBuckets.length; i++) {
+      const bucket = this.activeBuckets[i];
+      bucket.length = 0;
+      this.bucketPool.push(bucket);
     }
+    this.activeBuckets.length = 0;
+    this.buckets.clear();
   }
 
   insert(item: T): void {
-    const cx = this.toCellCoord(item.x);
-    const cz = this.toCellCoord(item.z);
-    this.cells[cz * this.gridDim + cx].push(item);
+    const cx = Math.floor(item.x / this.cellSize);
+    const cz = Math.floor(item.z / this.cellSize);
+    const key = this.packKey(cx, cz);
+
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      bucket = this.bucketPool.pop() ?? [];
+      this.buckets.set(key, bucket);
+      this.activeBuckets.push(bucket);
+    }
+    bucket.push(item);
   }
 
   /**
@@ -44,18 +52,19 @@ export class SpatialGrid<T extends SpatialItem> {
     predicate?: (item: T) => boolean
   ): { item: T; distanceSq: number } | null {
     const radiusSq = radius * radius;
-    const minCx = this.toCellCoord(x - radius);
-    const maxCx = this.toCellCoord(x + radius);
-    const minCz = this.toCellCoord(z - radius);
-    const maxCz = this.toCellCoord(z + radius);
+    const minCx = Math.floor((x - radius) / this.cellSize);
+    const maxCx = Math.floor((x + radius) / this.cellSize);
+    const minCz = Math.floor((z - radius) / this.cellSize);
+    const maxCz = Math.floor((z + radius) / this.cellSize);
 
     let bestItem: T | null = null;
     let bestDistSq = radiusSq;
 
     for (let cz = minCz; cz <= maxCz; cz++) {
-      const rowOffset = cz * this.gridDim;
       for (let cx = minCx; cx <= maxCx; cx++) {
-        const bucket = this.cells[rowOffset + cx];
+        const bucket = this.buckets.get(this.packKey(cx, cz));
+        if (!bucket) continue;
+
         for (let i = 0; i < bucket.length; i++) {
           const candidate = bucket[i];
           if (predicate && !predicate(candidate)) continue;
@@ -86,15 +95,16 @@ export class SpatialGrid<T extends SpatialItem> {
   ): T[] {
     out.length = 0;
     const radiusSq = radius * radius;
-    const minCx = this.toCellCoord(x - radius);
-    const maxCx = this.toCellCoord(x + radius);
-    const minCz = this.toCellCoord(z - radius);
-    const maxCz = this.toCellCoord(z + radius);
+    const minCx = Math.floor((x - radius) / this.cellSize);
+    const maxCx = Math.floor((x + radius) / this.cellSize);
+    const minCz = Math.floor((z - radius) / this.cellSize);
+    const maxCz = Math.floor((z + radius) / this.cellSize);
 
     for (let cz = minCz; cz <= maxCz; cz++) {
-      const rowOffset = cz * this.gridDim;
       for (let cx = minCx; cx <= maxCx; cx++) {
-        const bucket = this.cells[rowOffset + cx];
+        const bucket = this.buckets.get(this.packKey(cx, cz));
+        if (!bucket) continue;
+
         for (let i = 0; i < bucket.length; i++) {
           const candidate = bucket[i];
           if (predicate && !predicate(candidate)) continue;
@@ -110,10 +120,7 @@ export class SpatialGrid<T extends SpatialItem> {
     return out;
   }
 
-  private toCellCoord(coord: number): number {
-    const raw = Math.floor((coord + this.halfSize) / this.cellSize);
-    if (raw < 0) return 0;
-    if (raw >= this.gridDim) return this.gridDim - 1;
-    return raw;
+  private packKey(cx: number, cz: number): number {
+    return (cx + KEY_OFFSET) * 65536 + (cz + KEY_OFFSET);
   }
 }

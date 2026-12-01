@@ -11,8 +11,8 @@ function normalizeAngle(angle: number): number {
 }
 
 /**
- * Updates creature headings, speeds, tree avoidance, boundary steering,
- * and terrain height clamping.
+ * Updates creature headings, speeds, tree avoidance, soft open-world
+ * territory steering, and exact analytical terrain height clamping.
  */
 export class MovementSystem {
   private readonly nearbyTrees: TreeObstacle[] = [];
@@ -45,15 +45,15 @@ export class MovementSystem {
       }
     }
 
-    // 2. Soft boundary containment so creatures stay on walkable terrain
+    // 2. Gentle open-world biome drift only beyond the wide ecosystem radius
     const distFromCenter = Math.sqrt(
       creature.x * creature.x + creature.z * creature.z
     );
-    const softEdge = terrain.walkableRadius - 7;
+    const softEdge = terrain.ecosystemRadius;
     if (distFromCenter > softEdge && distFromCenter > 0.001) {
       const inwardWeight = Math.min(
-        3.5,
-        ((distFromCenter - softEdge) / 7) * 2.8
+        3.0,
+        ((distFromCenter - softEdge) / 24) * 2.2
       );
       steerX -= (creature.x / distFromCenter) * inwardWeight;
       steerZ -= (creature.z / distFromCenter) * inwardWeight;
@@ -83,16 +83,8 @@ export class MovementSystem {
     creature.vx = Math.sin(creature.heading) * creature.speed;
     creature.vz = Math.cos(creature.heading) * creature.speed;
 
-    let nextX = creature.x + creature.vx * dt;
-    let nextZ = creature.z + creature.vz * dt;
-
-    // Hard clamp inside walkable disk
-    const nextDist = Math.sqrt(nextX * nextX + nextZ * nextZ);
-    if (nextDist > terrain.walkableRadius) {
-      const scale = terrain.walkableRadius / nextDist;
-      nextX *= scale;
-      nextZ *= scale;
-    }
+    const nextX = creature.x + creature.vx * dt;
+    const nextZ = creature.z + creature.vz * dt;
 
     creature.x = nextX;
     creature.z = nextZ;

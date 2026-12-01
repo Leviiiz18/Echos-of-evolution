@@ -4,16 +4,18 @@ export type SimSpeed = 1 | 2 | 4;
 
 export interface SimConfig {
   seed: number;
-  worldHalfSize: number;
-  terrainSegments: number;
+  chunkSize: number;
+  chunkSegments: number;
+  viewChunkRadius: number;
+  ecosystemRadius: number;
   maxHeight: number;
   initialPlants: number;
   plantRegrowDelay: number;
   initialHerbivores: number;
   initialCarnivores: number;
-  treeCount: number;
-  rockCount: number;
-  grassCount: number;
+  treesPerChunk: number;
+  rocksPerChunk: number;
+  grassPerChunk: number;
   dayDurationSeconds: number;
   enableDayNight: boolean;
 }

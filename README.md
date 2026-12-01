@@ -6,15 +6,15 @@ A browser-based 3D artificial-life ecosystem simulation built with **Three.js**,
 **Phase 1 — Project Foundation and Living Ecosystem**
 
 ### Implemented Features (Phase 1)
-- Procedural 3D island/meadow terrain (`TerrainGenerator`) with vertex-colored elevation and surrounding water.
-- `InstancedMesh` static environment props (trees, rocks, 1,600 grass tufts) and regenerating edible plant organisms.
-- Directional sun shadows, hemisphere ambient lighting, exponential fog, and an optional lightweight Day/Night cycle.
-- Smooth `OrbitControls` camera (orbit, pan, zoom, ground/bounds clamping, camera reset).
+- Endless procedural open-world terrain (`TerrainGenerator`, `TerrainMesh`) streaming a `9x9` grid of `64x64` chunks (`576x576` visible units around the camera) with seamless analytical normals and elevation/slope coloring.
+- Deterministic chunk-streamed `InstancedMesh` props (trees, rocks, and grass tufts everywhere you pan) plus 420 regenerating edible plant organisms across a `420`-unit diameter ecosystem valley.
+- Camera-following directional sun shadows, hemisphere ambient lighting, exponential horizon fog, and an optional lightweight Day/Night cycle.
+- Unclamped open-world `OrbitControls` camera (orbit, pan infinitely, zoom, terrain-following elevation, camera reset).
 - Three initial organism types:
   - **Plants:** Nutritional food nodes that deplete when grazed and regrow over time.
   - **Herbivores:** Wander, detect and flee nearby predators, seek and graze plants, and manage hunger/energy.
   - **Carnivores:** Patrol, hunt nearby herbivores when hungry, rest when satiated, and manage hunger/energy.
-- Fixed-timestep simulation engine decoupled from Three.js rendering, using 2D `SpatialGrid` neighbor queries.
+- Fixed-timestep simulation engine decoupled from Three.js rendering, using an unbounded 2D `SpatialGrid` hash.
 - Live HUD telemetry and Start / Pause / Resume / Reset / New Seed / Speed (`1x`, `2x`, `4x`) / Day-Night controls.
 
 ## Setup & Execution

@@ -7,8 +7,8 @@ import { TerrainMesh } from './TerrainMesh';
 import { VegetationRenderer } from './VegetationRenderer';
 
 /**
- * Coordinates Three.js WebGL rendering, camera controls, and scene synchronization
- * with the decoupled SimulationEngine.
+ * Coordinates Three.js WebGL rendering, unclamped open-world camera controls,
+ * and chunked world streaming synchronized with SimulationEngine.
  */
 export class SceneManager {
   private readonly container: HTMLElement;
@@ -47,7 +47,10 @@ export class SceneManager {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = true;
@@ -58,15 +61,15 @@ export class SceneManager {
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 600);
+    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 780);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minDistance = 12;
-    this.controls.maxDistance = 210;
+    this.controls.maxDistance = 240;
 
-    this.lighting = new LightingManager(this.scene, engine.config.worldHalfSize);
+    this.lighting = new LightingManager(this.scene);
     this.scene.add(this.terrainMesh.group);
     this.scene.add(this.vegetationRenderer.group);
     this.scene.add(this.organismRenderer.group);
@@ -84,8 +87,9 @@ export class SceneManager {
   }
 
   resetCamera(): void {
-    this.camera.position.set(0, 62, 92);
-    this.controls.target.set(0, 3, 0);
+    const groundY = this.engine.terrain.getHeightAt(0, 0);
+    this.camera.position.set(0, groundY + 68, 108);
+    this.controls.target.set(0, groundY + 2, 0);
     this.controls.update();
   }
 
@@ -94,8 +98,8 @@ export class SceneManager {
     if (version === this.syncedWorldVersion) return;
 
     this.syncedWorldVersion = version;
-    this.terrainMesh.build(this.engine.terrain);
-    this.vegetationRenderer.buildStatic(this.engine.environment);
+    this.terrainMesh.initWorld(this.engine.terrain, this.engine.config);
+    this.vegetationRenderer.initWorld(this.engine.environment, this.engine.config);
     this.organismRenderer.clearRigs();
   }
 
@@ -118,15 +122,33 @@ export class SceneManager {
     this.engine.update(dt);
     this.syncWorldIfNeeded();
 
-    // Clamp pan target inside terrain bounds
-    const maxPan = this.engine.config.worldHalfSize * 0.9;
-    this.controls.target.x = Math.max(-maxPan, Math.min(maxPan, this.controls.target.x));
-    this.controls.target.z = Math.max(-maxPan, Math.min(maxPan, this.controls.target.z));
+    // Update unclamped open-world camera & smoothly follow terrain elevation
     this.controls.update();
+    const desiredTargetY =
+      this.engine.terrain.getHeightAt(
+        this.controls.target.x,
+        this.controls.target.z
+      ) + 2;
+    this.controls.target.y += (desiredTargetY - this.controls.target.y) * 0.12;
+    if (this.controls.target.y < desiredTargetY - 1) {
+      this.controls.target.y = desiredTargetY - 1;
+    }
 
-    // Update dynamic visuals
+    // Stream endless terrain & vegetation chunks around camera target
+    const tx = this.controls.target.x;
+    const tz = this.controls.target.z;
+    this.terrainMesh.updateAround(tx, tz);
+    this.vegetationRenderer.updateAround(
+      tx,
+      tz,
+      this.engine.terrain,
+      this.engine.environment,
+      this.engine.config
+    );
+
+    // Update dynamic lighting, plants, and creatures
     const dayNightState = this.engine.dayNight.evaluate();
-    this.lighting.applyDayNight(dayNightState);
+    this.lighting.applyDayNight(dayNightState, tx, tz);
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
     this.organismRenderer.sync(this.engine.herbivores, this.engine.carnivores);
 
