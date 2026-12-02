@@ -6,6 +6,7 @@ import { LightingManager } from './LightingManager';
 import { OrganismRenderer } from './OrganismRenderer';
 import { TerrainMesh } from './TerrainMesh';
 import { VegetationRenderer } from './VegetationRenderer';
+import { WeatherRenderer } from './WeatherRenderer';
 
 const TOOL_HOTKEYS: Record<string, KeeperTool> = {
   '1': 'observe',
@@ -33,6 +34,7 @@ export class SceneManager {
   private readonly terrainMesh = new TerrainMesh();
   private readonly vegetationRenderer = new VegetationRenderer();
   private readonly organismRenderer = new OrganismRenderer();
+  private readonly weatherRenderer = new WeatherRenderer();
   private readonly pingMesh: THREE.Mesh;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -93,6 +95,7 @@ export class SceneManager {
     this.scene.add(this.terrainMesh.group);
     this.scene.add(this.vegetationRenderer.group);
     this.scene.add(this.organismRenderer.group);
+    this.scene.add(this.weatherRenderer.group);
 
     // Lure Ping VFX ring
     const pingGeom = new THREE.RingGeometry(1.4, 2.0, 32);
@@ -213,7 +216,9 @@ export class SceneManager {
 
     // Stream endless terrain & vegetation chunks around camera target
     const tx = this.controls.target.x;
+    const ty = this.controls.target.y;
     const tz = this.controls.target.z;
+    this.engine.setFocusPosition(tx, tz);
     this.terrainMesh.updateAround(tx, tz);
     this.vegetationRenderer.updateAround(
       tx,
@@ -223,9 +228,23 @@ export class SceneManager {
       this.engine.config
     );
 
-    // Update dynamic lighting, plants, creatures, and ping beacon
+    // Update dynamic lighting, weather particles, plants, creatures, and ping beacon
+    if (this.engine.getStatus() !== 'running') {
+      this.engine.weather.advanceVisualTransition(dt);
+    }
     const dayNightState = this.engine.dayNight.evaluate();
-    this.lighting.applyDayNight(dayNightState, tx, tz);
+    const weatherMods = this.engine.weather.getAtmosphereModifiers();
+    this.lighting.applyAtmosphere(dayNightState, weatherMods, tx, tz);
+    const weatherDt =
+      this.engine.getStatus() === 'running' ? dt * this.engine.getSpeed() : dt;
+    this.weatherRenderer.update(
+      weatherDt,
+      tx,
+      ty,
+      tz,
+      weatherMods,
+      dayNightState.nightFactor
+    );
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
     this.organismRenderer.sync(this.engine.herbivores, this.engine.carnivores);
 
@@ -261,12 +280,17 @@ export class SceneManager {
 
     const sprint =
       this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
+    const dash = this.keysPressed.has('Space');
 
-    this.engine.setPlayerInput({ forward, turn, sprint });
+    this.engine.setPlayerInput({ forward, turn, sprint, dash });
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.keysPressed.add(e.code);
+
+    if (e.code === 'Space' && this.engine.getPossessedEntity()) {
+      e.preventDefault();
+    }
 
     if (e.code === 'Escape') {
       if (this.engine.getPossessedEntity()) {
@@ -345,6 +369,7 @@ export class SceneManager {
     this.terrainMesh.dispose();
     this.vegetationRenderer.dispose();
     this.organismRenderer.dispose();
+    this.weatherRenderer.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

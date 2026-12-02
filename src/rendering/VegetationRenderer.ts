@@ -1,20 +1,36 @@
 import * as THREE from 'three';
 import type { PlantEntity } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
-import { MAX_PLANTS_CAPACITY, type EnvironmentSystem } from '../world/EnvironmentSystem';
+import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
+import {
+  MAX_PLANTS_CAPACITY,
+  type EnvironmentSystem,
+} from '../world/EnvironmentSystem';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
 
 /**
- * Renders streamed chunk trees, rocks, and grass tufts using fixed-capacity
- * InstancedMesh batches (updated only on chunk boundary crossings), plus
- * regenerating edible plant organisms.
+ * Renders streamed chunk trees (conifers, broadleafs, savannas acacias,
+ * and desert cacti), rocks, and grass tufts using fixed-capacity InstancedMesh
+ * batches with per-instance biome coloring, plus regenerating edible plants.
  */
 export class VegetationRenderer {
   readonly group = new THREE.Group();
 
-  private trunkMesh: THREE.InstancedMesh | null = null;
-  private canopyLowMesh: THREE.InstancedMesh | null = null;
-  private canopyHighMesh: THREE.InstancedMesh | null = null;
+  // Conifer pines (taiga, tundra, alpine)
+  private coniferTrunkMesh: THREE.InstancedMesh | null = null;
+  private coniferLowMesh: THREE.InstancedMesh | null = null;
+  private coniferHighMesh: THREE.InstancedMesh | null = null;
+
+  // Broadleaf & acacia trees (meadow, temperate forest, rainforest, savanna)
+  private broadTrunkMesh: THREE.InstancedMesh | null = null;
+  private broadLowMesh: THREE.InstancedMesh | null = null;
+  private broadHighMesh: THREE.InstancedMesh | null = null;
+
+  // Desert cacti
+  private cactusStemMesh: THREE.InstancedMesh | null = null;
+  private cactusArmLMesh: THREE.InstancedMesh | null = null;
+  private cactusArmRMesh: THREE.InstancedMesh | null = null;
+
   private rockMesh: THREE.InstancedMesh | null = null;
   private grassMesh: THREE.InstancedMesh | null = null;
   private plantLeafMesh: THREE.InstancedMesh | null = null;
@@ -22,76 +38,154 @@ export class VegetationRenderer {
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
+  private lastColoredPlantCount = -1;
 
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+
+  private initInstanceColors(mesh: THREE.InstancedMesh): void {
+    this.color.setHex(0xffffff);
+    mesh.setColorAt(0, this.color);
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private createInstanced(
+    geom: THREE.BufferGeometry,
+    mat: THREE.Material,
+    capacity: number,
+    castShadow = true
+  ): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geom, mat, capacity);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    this.initInstanceColors(mesh);
+    return mesh;
+  }
 
   initWorld(env: EnvironmentSystem, config: SimConfig): void {
     this.dispose();
     this.lastCenterCx = Number.NaN;
     this.lastCenterCz = Number.NaN;
+    this.lastColoredPlantCount = -1;
 
     const totalChunks = (config.viewChunkRadius * 2 + 1) ** 2;
     const maxTrees = totalChunks * config.treesPerChunk;
     const maxRocks = totalChunks * config.rocksPerChunk;
     const maxGrass = totalChunks * config.grassPerChunk;
 
-    // 1. Trees (trunk + 2-tier low-poly canopy)
     if (maxTrees > 0) {
-      const trunkGeom = new THREE.CylinderGeometry(0.22, 0.36, 2.2, 7);
-      trunkGeom.translate(0, 1.1, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({
-        color: 0x5c4028,
+      // 1a. Conifer pines
+      const cTrunkGeom = new THREE.CylinderGeometry(0.22, 0.36, 2.2, 7);
+      cTrunkGeom.translate(0, 1.1, 0);
+      const cTrunkMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
         roughness: 0.95,
       });
-      this.trunkMesh = new THREE.InstancedMesh(trunkGeom, trunkMat, maxTrees);
-      this.trunkMesh.castShadow = true;
-      this.trunkMesh.receiveShadow = true;
-      this.trunkMesh.frustumCulled = false;
-      this.trunkMesh.count = 0;
+      this.coniferTrunkMesh = this.createInstanced(cTrunkGeom, cTrunkMat, maxTrees);
 
-      const lowGeom = new THREE.ConeGeometry(1.65, 2.8, 7);
-      lowGeom.translate(0, 3.1, 0);
-      const lowMat = new THREE.MeshStandardMaterial({
-        color: 0x2d6a36,
+      const cLowGeom = new THREE.ConeGeometry(1.65, 2.8, 7);
+      cLowGeom.translate(0, 3.1, 0);
+      const cLowMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
         roughness: 0.85,
         flatShading: true,
       });
-      this.canopyLowMesh = new THREE.InstancedMesh(lowGeom, lowMat, maxTrees);
-      this.canopyLowMesh.castShadow = true;
-      this.canopyLowMesh.receiveShadow = true;
-      this.canopyLowMesh.frustumCulled = false;
-      this.canopyLowMesh.count = 0;
+      this.coniferLowMesh = this.createInstanced(cLowGeom, cLowMat, maxTrees);
 
-      const highGeom = new THREE.ConeGeometry(1.2, 2.3, 7);
-      highGeom.translate(0, 4.5, 0);
-      const highMat = new THREE.MeshStandardMaterial({
-        color: 0x3b8044,
+      const cHighGeom = new THREE.ConeGeometry(1.2, 2.3, 7);
+      cHighGeom.translate(0, 4.5, 0);
+      const cHighMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
         roughness: 0.82,
         flatShading: true,
       });
-      this.canopyHighMesh = new THREE.InstancedMesh(highGeom, highMat, maxTrees);
-      this.canopyHighMesh.castShadow = true;
-      this.canopyHighMesh.receiveShadow = true;
-      this.canopyHighMesh.frustumCulled = false;
-      this.canopyHighMesh.count = 0;
+      this.coniferHighMesh = this.createInstanced(cHighGeom, cHighMat, maxTrees);
 
-      this.group.add(this.trunkMesh, this.canopyLowMesh, this.canopyHighMesh);
+      // 1b. Broadleaf & Acacia trees
+      const bTrunkGeom = new THREE.CylinderGeometry(0.24, 0.4, 2.6, 7);
+      bTrunkGeom.translate(0, 1.3, 0);
+      const bTrunkMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.95,
+      });
+      this.broadTrunkMesh = this.createInstanced(bTrunkGeom, bTrunkMat, maxTrees);
+
+      const bLowGeom = new THREE.DodecahedronGeometry(1.55, 0);
+      bLowGeom.translate(0, 3.4, 0);
+      const bLowMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.85,
+        flatShading: true,
+      });
+      this.broadLowMesh = this.createInstanced(bLowGeom, bLowMat, maxTrees);
+
+      const bHighGeom = new THREE.DodecahedronGeometry(1.15, 0);
+      bHighGeom.translate(0.25, 4.3, 0.15);
+      const bHighMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.82,
+        flatShading: true,
+      });
+      this.broadHighMesh = this.createInstanced(bHighGeom, bHighMat, maxTrees);
+
+      // 1c. Desert Cacti
+      const cactusStemGeom = new THREE.CylinderGeometry(0.28, 0.34, 2.8, 7);
+      cactusStemGeom.translate(0, 1.4, 0);
+      const cactusMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        flatShading: true,
+      });
+      this.cactusStemMesh = this.createInstanced(
+        cactusStemGeom,
+        cactusMat,
+        maxTrees
+      );
+
+      const armLGeom = new THREE.CylinderGeometry(0.18, 0.2, 1.15, 6);
+      armLGeom.translate(-0.48, 1.85, 0);
+      const armLMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        flatShading: true,
+      });
+      this.cactusArmLMesh = this.createInstanced(armLGeom, armLMat, maxTrees);
+
+      const armRGeom = new THREE.CylinderGeometry(0.17, 0.19, 0.95, 6);
+      armRGeom.translate(0.46, 1.55, 0);
+      const armRMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        flatShading: true,
+      });
+      this.cactusArmRMesh = this.createInstanced(armRGeom, armRMat, maxTrees);
+
+      this.group.add(
+        this.coniferTrunkMesh,
+        this.coniferLowMesh,
+        this.coniferHighMesh,
+        this.broadTrunkMesh,
+        this.broadLowMesh,
+        this.broadHighMesh,
+        this.cactusStemMesh,
+        this.cactusArmLMesh,
+        this.cactusArmRMesh
+      );
     }
 
     // 2. Rocks
     if (maxRocks > 0) {
       const rockGeom = new THREE.DodecahedronGeometry(0.65, 0);
       const rockMat = new THREE.MeshStandardMaterial({
-        color: 0x6f7378,
+        color: 0xffffff,
         roughness: 0.92,
         flatShading: true,
       });
-      this.rockMesh = new THREE.InstancedMesh(rockGeom, rockMat, maxRocks);
-      this.rockMesh.castShadow = true;
-      this.rockMesh.receiveShadow = true;
-      this.rockMesh.frustumCulled = false;
-      this.rockMesh.count = 0;
+      this.rockMesh = this.createInstanced(rockGeom, rockMat, maxRocks);
       this.group.add(this.rockMesh);
     }
 
@@ -103,27 +197,20 @@ export class VegetationRenderer {
         color: 0xffffff,
         roughness: 0.9,
       });
-      this.grassMesh = new THREE.InstancedMesh(grassGeom, grassMat, maxGrass);
-      this.grassMesh.castShadow = false;
-      this.grassMesh.receiveShadow = true;
-      this.grassMesh.frustumCulled = false;
-      this.grassMesh.count = 0;
+      this.grassMesh = this.createInstanced(grassGeom, grassMat, maxGrass, false);
       this.group.add(this.grassMesh);
     }
 
-    // 4. Edible Plant Organisms (fixed max capacity for dynamic Keeper planting)
+    // 4. Edible Plant Organisms
     const plantCap = Math.max(MAX_PLANTS_CAPACITY, env.plants.length);
     const leafGeom = new THREE.IcosahedronGeometry(0.55, 0);
     leafGeom.translate(0, 0.35, 0);
     const leafMat = new THREE.MeshStandardMaterial({
-      color: 0x3eb049,
+      color: 0xffffff,
       roughness: 0.78,
       flatShading: true,
     });
-    this.plantLeafMesh = new THREE.InstancedMesh(leafGeom, leafMat, plantCap);
-    this.plantLeafMesh.castShadow = true;
-    this.plantLeafMesh.receiveShadow = true;
-    this.plantLeafMesh.frustumCulled = false;
+    this.plantLeafMesh = this.createInstanced(leafGeom, leafMat, plantCap);
 
     const berryGeom = new THREE.OctahedronGeometry(0.24, 0);
     berryGeom.translate(0, 0.68, 0);
@@ -142,7 +229,7 @@ export class VegetationRenderer {
   }
 
   /**
-   * Streams trees, rocks, and grass for chunks around (targetX, targetZ).
+   * Streams trees, cacti, rocks, and grass for chunks around (targetX, targetZ).
    */
   updateAround(
     targetX: number,
@@ -161,7 +248,9 @@ export class VegetationRenderer {
     this.lastCenterCz = centerCz;
 
     const r = config.viewChunkRadius;
-    let treeIdx = 0;
+    let coniferIdx = 0;
+    let broadIdx = 0;
+    let cactusIdx = 0;
     let rockIdx = 0;
     let grassIdx = 0;
 
@@ -169,28 +258,136 @@ export class VegetationRenderer {
       for (let cx = centerCx - r; cx <= centerCx + r; cx++) {
         const props = env.getChunkProps(terrain, config, cx, cz);
 
-        if (this.trunkMesh && this.canopyLowMesh && this.canopyHighMesh) {
-          for (let i = 0; i < props.trees.length; i++) {
-            const t = props.trees[i];
+        for (let i = 0; i < props.trees.length; i++) {
+          const t = props.trees[i];
+          const def = BIOME_DEFINITIONS[t.biome];
+          const v = t.colorVariation;
+
+          if (
+            def.treeStyle === 'cactus' &&
+            this.cactusStemMesh &&
+            this.cactusArmLMesh &&
+            this.cactusArmRMesh
+          ) {
             this.dummy.position.set(t.x, t.y - 0.1, t.z);
             this.dummy.rotation.set(0, t.rotationY, 0);
             this.dummy.scale.setScalar(t.scale);
             this.dummy.updateMatrix();
-            this.trunkMesh.setMatrixAt(treeIdx, this.dummy.matrix);
-            this.canopyLowMesh.setMatrixAt(treeIdx, this.dummy.matrix);
-            this.canopyHighMesh.setMatrixAt(treeIdx, this.dummy.matrix);
-            treeIdx++;
+            this.cactusStemMesh.setMatrixAt(cactusIdx, this.dummy.matrix);
+            this.cactusArmLMesh.setMatrixAt(cactusIdx, this.dummy.matrix);
+            this.cactusArmRMesh.setMatrixAt(cactusIdx, this.dummy.matrix);
+
+            this.color.setRGB(
+              def.trunkColor[0] * v,
+              def.trunkColor[1] * v,
+              def.trunkColor[2] * v
+            );
+            this.cactusStemMesh.setColorAt(cactusIdx, this.color);
+
+            this.color.setRGB(
+              def.canopyLowColor[0] * v,
+              def.canopyLowColor[1] * v,
+              def.canopyLowColor[2] * v
+            );
+            this.cactusArmLMesh.setColorAt(cactusIdx, this.color);
+            this.cactusArmRMesh.setColorAt(cactusIdx, this.color);
+            cactusIdx++;
+          } else if (
+            (def.treeStyle === 'broadleaf' || def.treeStyle === 'acacia') &&
+            this.broadTrunkMesh &&
+            this.broadLowMesh &&
+            this.broadHighMesh
+          ) {
+            this.dummy.position.set(t.x, t.y - 0.1, t.z);
+            this.dummy.rotation.set(0, t.rotationY, 0);
+            this.dummy.scale.setScalar(t.scale);
+            this.dummy.updateMatrix();
+            this.broadTrunkMesh.setMatrixAt(broadIdx, this.dummy.matrix);
+
+            if (def.treeStyle === 'acacia') {
+              // Flat, wide umbrella crown for Savanna acacia
+              this.dummy.scale.set(t.scale * 1.4, t.scale * 0.45, t.scale * 1.4);
+              this.dummy.position.set(t.x, t.y + 1.6 * t.scale, t.z);
+              this.dummy.updateMatrix();
+            }
+            this.broadLowMesh.setMatrixAt(broadIdx, this.dummy.matrix);
+            this.broadHighMesh.setMatrixAt(broadIdx, this.dummy.matrix);
+
+            this.color.setRGB(
+              def.trunkColor[0] * v,
+              def.trunkColor[1] * v,
+              def.trunkColor[2] * v
+            );
+            this.broadTrunkMesh.setColorAt(broadIdx, this.color);
+
+            this.color.setRGB(
+              def.canopyLowColor[0] * v,
+              def.canopyLowColor[1] * v,
+              def.canopyLowColor[2] * v
+            );
+            this.broadLowMesh.setColorAt(broadIdx, this.color);
+
+            this.color.setRGB(
+              def.canopyHighColor[0] * v,
+              def.canopyHighColor[1] * v,
+              def.canopyHighColor[2] * v
+            );
+            this.broadHighMesh.setColorAt(broadIdx, this.color);
+            broadIdx++;
+          } else if (
+            this.coniferTrunkMesh &&
+            this.coniferLowMesh &&
+            this.coniferHighMesh
+          ) {
+            this.dummy.position.set(t.x, t.y - 0.1, t.z);
+            this.dummy.rotation.set(0, t.rotationY, 0);
+            this.dummy.scale.setScalar(t.scale);
+            this.dummy.updateMatrix();
+
+            this.coniferTrunkMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
+            this.coniferLowMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
+            this.coniferHighMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
+
+            this.color.setRGB(
+              def.trunkColor[0] * v,
+              def.trunkColor[1] * v,
+              def.trunkColor[2] * v
+            );
+            this.coniferTrunkMesh.setColorAt(coniferIdx, this.color);
+
+            this.color.setRGB(
+              def.canopyLowColor[0] * v,
+              def.canopyLowColor[1] * v,
+              def.canopyLowColor[2] * v
+            );
+            this.coniferLowMesh.setColorAt(coniferIdx, this.color);
+
+            this.color.setRGB(
+              def.canopyHighColor[0] * v,
+              def.canopyHighColor[1] * v,
+              def.canopyHighColor[2] * v
+            );
+            this.coniferHighMesh.setColorAt(coniferIdx, this.color);
+            coniferIdx++;
           }
         }
 
         if (this.rockMesh) {
           for (let i = 0; i < props.rocks.length; i++) {
             const rk = props.rocks[i];
+            const def = BIOME_DEFINITIONS[rk.biome];
             this.dummy.position.set(rk.x, rk.y + rk.scaleY * 0.22, rk.z);
             this.dummy.rotation.set(0.15, rk.rotationY, 0.1);
             this.dummy.scale.set(rk.scaleX, rk.scaleY, rk.scaleZ);
             this.dummy.updateMatrix();
             this.rockMesh.setMatrixAt(rockIdx, this.dummy.matrix);
+
+            this.color.setRGB(
+              def.rockColor[0] * rk.tint,
+              def.rockColor[1] * rk.tint,
+              def.rockColor[2] * rk.tint
+            );
+            this.rockMesh.setColorAt(rockIdx, this.color);
             rockIdx++;
           }
         }
@@ -198,13 +395,18 @@ export class VegetationRenderer {
         if (this.grassMesh) {
           for (let i = 0; i < props.grass.length; i++) {
             const g = props.grass[i];
+            const def = BIOME_DEFINITIONS[g.biome];
             this.dummy.position.set(g.x, g.y - 0.04, g.z);
             this.dummy.rotation.set(0, g.rotationY, 0);
             this.dummy.scale.setScalar(g.scale);
             this.dummy.updateMatrix();
             this.grassMesh.setMatrixAt(grassIdx, this.dummy.matrix);
 
-            this.color.setRGB(0.28 * g.tint, 0.58 * g.tint, 0.22 * g.tint);
+            this.color.setRGB(
+              def.grassColor[0] * g.tint,
+              def.grassColor[1] * g.tint,
+              def.grassColor[2] * g.tint
+            );
             this.grassMesh.setColorAt(grassIdx, this.color);
             grassIdx++;
           }
@@ -212,26 +414,31 @@ export class VegetationRenderer {
       }
     }
 
-    if (this.trunkMesh && this.canopyLowMesh && this.canopyHighMesh) {
-      this.trunkMesh.count = treeIdx;
-      this.canopyLowMesh.count = treeIdx;
-      this.canopyHighMesh.count = treeIdx;
-      this.trunkMesh.instanceMatrix.needsUpdate = true;
-      this.canopyLowMesh.instanceMatrix.needsUpdate = true;
-      this.canopyHighMesh.instanceMatrix.needsUpdate = true;
-    }
+    this.commitGroup(
+      [this.coniferTrunkMesh, this.coniferLowMesh, this.coniferHighMesh],
+      coniferIdx
+    );
+    this.commitGroup(
+      [this.broadTrunkMesh, this.broadLowMesh, this.broadHighMesh],
+      broadIdx
+    );
+    this.commitGroup(
+      [this.cactusStemMesh, this.cactusArmLMesh, this.cactusArmRMesh],
+      cactusIdx
+    );
+    this.commitGroup([this.rockMesh], rockIdx);
+    this.commitGroup([this.grassMesh], grassIdx);
+  }
 
-    if (this.rockMesh) {
-      this.rockMesh.count = rockIdx;
-      this.rockMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    if (this.grassMesh) {
-      this.grassMesh.count = grassIdx;
-      this.grassMesh.instanceMatrix.needsUpdate = true;
-      if (this.grassMesh.instanceColor) {
-        this.grassMesh.instanceColor.needsUpdate = true;
-      }
+  private commitGroup(
+    meshes: (THREE.InstancedMesh | null)[],
+    count: number
+  ): void {
+    for (const m of meshes) {
+      if (!m) continue;
+      m.count = count;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
   }
 
@@ -246,8 +453,16 @@ export class VegetationRenderer {
     this.plantLeafMesh.count = count;
     this.plantBerryMesh.count = count;
 
+    const updateColors = count !== this.lastColoredPlantCount;
+
     for (let i = 0; i < count; i++) {
       const p = plants[i];
+      if (updateColors) {
+        const c = BIOME_DEFINITIONS[p.biome].plantLeafColor;
+        this.color.setRGB(c[0], c[1], c[2]);
+        this.plantLeafMesh.setColorAt(i, this.color);
+      }
+
       if (p.available) {
         this.dummy.position.set(p.x, p.y - 0.05, p.z);
         this.dummy.rotation.set(0, p.rotationY, 0);
@@ -272,15 +487,26 @@ export class VegetationRenderer {
       }
     }
 
+    if (updateColors && this.plantLeafMesh.instanceColor) {
+      this.plantLeafMesh.instanceColor.needsUpdate = true;
+      this.lastColoredPlantCount = count;
+    }
+
     this.plantLeafMesh.instanceMatrix.needsUpdate = true;
     this.plantBerryMesh.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
     const meshes = [
-      this.trunkMesh,
-      this.canopyLowMesh,
-      this.canopyHighMesh,
+      this.coniferTrunkMesh,
+      this.coniferLowMesh,
+      this.coniferHighMesh,
+      this.broadTrunkMesh,
+      this.broadLowMesh,
+      this.broadHighMesh,
+      this.cactusStemMesh,
+      this.cactusArmLMesh,
+      this.cactusArmRMesh,
       this.rockMesh,
       this.grassMesh,
       this.plantLeafMesh,
@@ -295,9 +521,15 @@ export class VegetationRenderer {
       }
     }
 
-    this.trunkMesh = null;
-    this.canopyLowMesh = null;
-    this.canopyHighMesh = null;
+    this.coniferTrunkMesh = null;
+    this.coniferLowMesh = null;
+    this.coniferHighMesh = null;
+    this.broadTrunkMesh = null;
+    this.broadLowMesh = null;
+    this.broadHighMesh = null;
+    this.cactusStemMesh = null;
+    this.cactusArmLMesh = null;
+    this.cactusArmRMesh = null;
     this.rockMesh = null;
     this.grassMesh = null;
     this.plantLeafMesh = null;

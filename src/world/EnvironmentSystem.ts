@@ -6,6 +6,7 @@ import type {
   TreeObstacle,
 } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
+import { BIOME_DEFINITIONS } from './BiomeSystem';
 import type { TerrainGenerator } from './TerrainGenerator';
 
 export interface ChunkProps {
@@ -27,8 +28,8 @@ function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
 }
 
 /**
- * Generates deterministic static scenery props per terrain chunk across an
- * endless world and manages regenerating edible plant organisms.
+ * Generates deterministic biome-aware static scenery props per terrain chunk
+ * across an endless world and manages regenerating edible plant organisms.
  */
 export class EnvironmentSystem {
   readonly ecosystemTrees: TreeObstacle[] = [];
@@ -43,7 +44,7 @@ export class EnvironmentSystem {
 
   /**
    * Returns deterministic trees, rocks, and grass for chunk (cx, cz),
-   * caching recently visited chunks in an LRU map.
+   * adapting density and biome identity per sample coordinate.
    */
   getChunkProps(
     terrain: TerrainGenerator,
@@ -54,7 +55,6 @@ export class EnvironmentSystem {
     const key = `${cx},${cz}`;
     const cached = this.chunkCache.get(key);
     if (cached) {
-      // Refresh LRU position
       this.chunkCache.delete(key);
       this.chunkCache.set(key, cached);
       return cached;
@@ -69,41 +69,61 @@ export class EnvironmentSystem {
     const rocks: RockProp[] = [];
     const grass: GrassProp[] = [];
 
-    let treeAttempts = 0;
+    // 1. Trees / Cacti (fixed candidate budget so sparse habitats stay genuinely open)
     let treeLocalId = 1;
-    while (
-      trees.length < config.treesPerChunk &&
-      treeAttempts < config.treesPerChunk * 6
-    ) {
-      treeAttempts++;
-      const x = baseX + rng.range(2, config.chunkSize - 2);
-      const z = baseZ + rng.range(2, config.chunkSize - 2);
-      const slope = terrain.getSlopeAt(x, z);
-      if (slope > 0.36) continue;
-      if (this.tooCloseToList(trees, x, z, 6.0)) continue;
+    for (let slot = 0; slot < config.treesPerChunk; slot++) {
+      let placed = false;
+      for (let retry = 0; retry < 3 && !placed; retry++) {
+        const x = baseX + rng.range(2, config.chunkSize - 2);
+        const z = baseZ + rng.range(2, config.chunkSize - 2);
+        const slope = terrain.getSlopeAt(x, z);
+        if (slope > 0.36) continue;
 
-      const y = terrain.getHeightAt(x, z);
-      const scale = rng.range(0.85, 1.55);
-      trees.push({
-        id: (cx & 0xfff) * 100000 + (cz & 0xfff) * 100 + treeLocalId++,
-        x,
-        y,
-        z,
-        radius: 1.05 * scale,
-        scale,
-        rotationY: rng.range(0, Math.PI * 2),
-      });
+        const y = terrain.getHeightAt(x, z);
+        const biome = terrain.getBiomeAt(x, z, y);
+        const def = BIOME_DEFINITIONS[biome];
+        const acceptProb = Math.min(1, def.treeDensity / 1.85);
+        // Consume this slot whether accepted or rejected so sparse biomes stay sparse
+        if (rng.next() > acceptProb) break;
+        if (this.tooCloseToList(trees, x, z, 5.6)) continue;
+
+        const scaleBase =
+          biome === 'tundra' || biome === 'alpine'
+            ? rng.range(0.65, 1.05)
+            : biome === 'rainforest'
+              ? rng.range(1.05, 1.75)
+              : biome === 'desert'
+                ? rng.range(0.8, 1.35)
+                : rng.range(0.85, 1.55);
+
+        const radius =
+          biome === 'desert' ? 0.65 * scaleBase : 1.05 * scaleBase;
+
+        trees.push({
+          id: (cx & 0xfff) * 100000 + (cz & 0xfff) * 100 + treeLocalId++,
+          x,
+          y,
+          z,
+          radius,
+          scale: scaleBase,
+          rotationY: rng.range(0, Math.PI * 2),
+          biome,
+          colorVariation: rng.range(0.84, 1.16),
+        });
+        placed = true;
+      }
     }
 
-    let rockAttempts = 0;
-    while (
-      rocks.length < config.rocksPerChunk &&
-      rockAttempts < config.rocksPerChunk * 4
-    ) {
-      rockAttempts++;
+    // 2. Rocks (fixed candidate budget)
+    for (let slot = 0; slot < config.rocksPerChunk; slot++) {
       const x = baseX + rng.range(1, config.chunkSize - 1);
       const z = baseZ + rng.range(1, config.chunkSize - 1);
       const y = terrain.getHeightAt(x, z);
+      const biome = terrain.getBiomeAt(x, z, y);
+      const def = BIOME_DEFINITIONS[biome];
+      const acceptProb = Math.min(1, def.rockDensity / 1.8);
+      if (rng.next() > acceptProb) continue;
+
       rocks.push({
         x,
         y,
@@ -112,27 +132,32 @@ export class EnvironmentSystem {
         scaleY: rng.range(0.4, 1.3),
         scaleZ: rng.range(0.6, 1.9),
         rotationY: rng.range(0, Math.PI * 2),
+        biome,
+        tint: rng.range(0.86, 1.14),
       });
     }
 
-    let grassAttempts = 0;
-    while (
-      grass.length < config.grassPerChunk &&
-      grassAttempts < config.grassPerChunk * 3
-    ) {
-      grassAttempts++;
+    // 3. Grass tufts (fixed candidate budget)
+    for (let slot = 0; slot < config.grassPerChunk; slot++) {
       const x = baseX + rng.range(0.5, config.chunkSize - 0.5);
       const z = baseZ + rng.range(0.5, config.chunkSize - 0.5);
       const slope = terrain.getSlopeAt(x, z);
       if (slope > 0.42) continue;
+
       const y = terrain.getHeightAt(x, z);
+      const biome = terrain.getBiomeAt(x, z, y);
+      const def = BIOME_DEFINITIONS[biome];
+      const acceptProb = Math.min(1, def.grassDensity / 1.45);
+      if (rng.next() > acceptProb) continue;
+
       grass.push({
         x,
         y,
         z,
-        scale: rng.range(0.75, 1.45),
+        scale: rng.range(0.72, 1.42),
         rotationY: rng.range(0, Math.PI * 2),
-        tint: rng.range(0.8, 1.18),
+        tint: rng.range(0.84, 1.18),
+        biome,
       });
     }
 
@@ -178,7 +203,7 @@ export class EnvironmentSystem {
     let attempts = 0;
     while (
       this.plants.length < config.initialPlants &&
-      attempts < config.initialPlants * 8
+      attempts < config.initialPlants * 10
     ) {
       attempts++;
       const angle = rng.range(0, Math.PI * 2);
@@ -190,6 +215,11 @@ export class EnvironmentSystem {
       if (this.tooCloseToList(this.ecosystemTrees, x, z, 2.2)) continue;
 
       const y = terrain.getHeightAt(x, z);
+      const biome = terrain.getBiomeAt(x, z, y);
+      const def = BIOME_DEFINITIONS[biome];
+      const fertilityAccept = Math.max(0.22, Math.min(1, def.plantDensity / 1.35));
+      if (rng.next() > fertilityAccept) continue;
+
       this.plants.push({
         id: this.nextPlantId++,
         type: 'plant',
@@ -199,19 +229,21 @@ export class EnvironmentSystem {
         energyValue: 48,
         available: true,
         regrowTimer: 0,
-        regrowDuration: config.plantRegrowDelay,
+        regrowDuration: config.plantRegrowDelay / def.plantRegrowRate,
         scale: rng.range(0.85, 1.28),
         rotationY: rng.range(0, Math.PI * 2),
+        biome,
       });
     }
   }
 
-  update(dt: number): number {
+  update(dt: number, weatherRegrowMultiplier = 1): number {
     let availableCount = 0;
+    const stepDt = dt * weatherRegrowMultiplier;
     for (let i = 0; i < this.plants.length; i++) {
       const plant = this.plants[i];
       if (!plant.available) {
-        plant.regrowTimer -= dt;
+        plant.regrowTimer -= stepDt;
         if (plant.regrowTimer <= 0) {
           plant.available = true;
           plant.regrowTimer = 0;
@@ -233,18 +265,22 @@ export class EnvironmentSystem {
     rng: SeededRandom
   ): PlantEntity | null {
     if (this.plants.length >= MAX_PLANTS_CAPACITY) return null;
+    const y = terrain.getHeightAt(x, z);
+    const biome = terrain.getBiomeAt(x, z, y);
+    const def = BIOME_DEFINITIONS[biome];
     const plant: PlantEntity = {
       id: this.nextPlantId++,
       type: 'plant',
       x,
-      y: terrain.getHeightAt(x, z),
+      y,
       z,
       energyValue: 48,
       available: true,
       regrowTimer: 0,
-      regrowDuration,
+      regrowDuration: regrowDuration / def.plantRegrowRate,
       scale: rng.range(0.9, 1.3),
       rotationY: rng.range(0, Math.PI * 2),
+      biome,
     };
     this.plants.push(plant);
     return plant;

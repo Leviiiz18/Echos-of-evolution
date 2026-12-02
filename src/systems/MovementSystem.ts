@@ -23,7 +23,8 @@ export class MovementSystem {
     intent: SteeringIntent,
     terrain: TerrainGenerator,
     treeGrid: SpatialGrid<TreeObstacle>,
-    dt: number
+    dt: number,
+    speedMultiplier = 1
   ): void {
     if (!creature.alive) return;
 
@@ -62,9 +63,17 @@ export class MovementSystem {
     }
 
     // 3. Smooth angular turn toward combined steering vector
+    // Mid-air pouncing hunters commit along their jump trajectory (making prey angles matter),
+    // while swift-dashing herbivores cut sharply into their escape vector.
     const targetHeading = Math.atan2(steerX, steerZ);
     const deltaAngle = normalizeAngle(targetHeading - creature.heading);
-    const maxTurn = creature.turnRate * dt;
+    const turnMultiplier =
+      creature.dashTimer > 0
+        ? creature.type === 'carnivore'
+          ? 0.24
+          : 1.85
+        : 1.0;
+    const maxTurn = creature.turnRate * turnMultiplier * dt;
     if (Math.abs(deltaAngle) <= maxTurn) {
       creature.heading = targetHeading;
     } else {
@@ -73,12 +82,25 @@ export class MovementSystem {
       );
     }
 
-    // 4. Smooth acceleration/deceleration
-    const accel = 12 * dt;
-    if (creature.speed < intent.targetSpeed) {
-      creature.speed = Math.min(intent.targetSpeed, creature.speed + accel);
+    // 4. Smooth acceleration/deceleration with instant surge on pounce/dash start
+    const desiredSpeed = intent.targetSpeed * speedMultiplier;
+    if (creature.dashTimer > 0 && desiredSpeed > creature.maxSpeed) {
+      const surgeFloor =
+        creature.type === 'carnivore' ? desiredSpeed * 0.9 : desiredSpeed * 0.94;
+      if (creature.speed < surgeFloor) {
+        creature.speed = surgeFloor;
+      }
+    }
+    const accel =
+      (creature.dashTimer > 0
+        ? 28
+        : creature.hasteTimer > 0
+          ? 22
+          : 12) * dt;
+    if (creature.speed < desiredSpeed) {
+      creature.speed = Math.min(desiredSpeed, creature.speed + accel);
     } else {
-      creature.speed = Math.max(intent.targetSpeed, creature.speed - accel);
+      creature.speed = Math.max(desiredSpeed, creature.speed - accel);
     }
 
     creature.vx = Math.sin(creature.heading) * creature.speed;
@@ -102,24 +124,87 @@ export class MovementSystem {
     input: PlayerInput,
     terrain: TerrainGenerator,
     treeGrid: SpatialGrid<TreeObstacle>,
-    dt: number
+    dt: number,
+    speedMultiplier = 1
   ): void {
     if (!creature.alive) return;
 
+    const wasPouncing = creature.type === 'carnivore' && creature.dashTimer > 0;
+    if (creature.dashTimer > 0) {
+      creature.dashTimer = Math.max(0, creature.dashTimer - dt);
+      if (wasPouncing && creature.dashTimer === 0) {
+        creature.recoveryTimer = 0.42;
+      }
+    }
+    if (creature.dashCooldown > 0) {
+      creature.dashCooldown = Math.max(0, creature.dashCooldown - dt);
+    }
+    if (creature.recoveryTimer > 0) {
+      creature.recoveryTimer = Math.max(0, creature.recoveryTimer - dt);
+    }
+    if (creature.injuredTimer > 0) {
+      creature.injuredTimer = Math.max(0, creature.injuredTimer - dt);
+    }
+
+    if (
+      input.dash &&
+      creature.dashTimer <= 0 &&
+      creature.dashCooldown <= 0 &&
+      creature.recoveryTimer <= 0 &&
+      creature.injuredTimer <= 0 &&
+      creature.energy > creature.maxEnergy * 0.15
+    ) {
+      if (creature.type === 'carnivore') {
+        // Fox pounce jump
+        creature.dashTimer = 0.68;
+        creature.dashCooldown = 4.2;
+      } else {
+        // Herbivore swift dash + optional sharp angle cut
+        creature.dashTimer = 0.95;
+        creature.dashCooldown = 4.0;
+        if (input.turn !== 0) {
+          creature.heading = normalizeAngle(
+            creature.heading + Math.sign(input.turn) * 0.78
+          );
+        }
+      }
+      creature.energy = Math.max(0, creature.energy - 5);
+    }
+
     // A = +turn (CCW left), D = -turn (CW right) matching heading atan2(dx, dz)
+    const turnScale =
+      creature.dashTimer > 0 && creature.type === 'carnivore' ? 0.35 : 0.95;
     creature.heading = normalizeAngle(
-      creature.heading + input.turn * creature.turnRate * 0.9 * dt
+      creature.heading + input.turn * creature.turnRate * turnScale * dt
     );
 
-    const sprintBoost = input.sprint && creature.energy > 12 ? 1.24 : 1.0;
-    const targetSpeed =
-      input.forward > 0
-        ? creature.maxSpeed * sprintBoost * input.forward
-        : input.forward < 0
-          ? creature.maxSpeed * 0.45 * input.forward
-          : 0;
+    const sprintBoost =
+      creature.injuredTimer > 0
+        ? 0.45
+        : creature.dashTimer > 0
+          ? creature.type === 'carnivore'
+            ? 1.56
+            : 1.48
+          : creature.recoveryTimer > 0
+            ? 0.58
+            : input.sprint && creature.energy > 12
+              ? 1.24
+              : 1.0;
 
-    const accel = 18 * dt;
+    const moveDir =
+      creature.dashTimer > 0 && input.forward === 0 ? 1 : input.forward;
+    const targetSpeed =
+      (moveDir > 0
+        ? creature.maxSpeed * sprintBoost * moveDir
+        : moveDir < 0
+          ? creature.maxSpeed * 0.45 * moveDir
+          : 0) * speedMultiplier;
+
+    if (creature.dashTimer > 0 && targetSpeed > creature.maxSpeed) {
+      creature.speed = Math.max(creature.speed, targetSpeed * 0.92);
+    }
+
+    const accel = (creature.dashTimer > 0 ? 30 : 18) * dt;
     if (creature.speed < targetSpeed) {
       creature.speed = Math.min(targetSpeed, creature.speed + accel);
     } else {

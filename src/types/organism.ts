@@ -1,10 +1,19 @@
+import type { BiomeId } from './world';
+
 export type OrganismType = 'plant' | 'herbivore' | 'carnivore';
+
+export type EscapeStyle =
+  | 'swift_dash'
+  | 'zigzag_sprint'
+  | 'gallop_boost'
+  | 'evasive_veer';
 
 export type BehaviorState =
   | 'available'
   | 'regrowing'
   | 'wander'
   | 'seekFood'
+  | 'graze'
   | 'flee'
   | 'hunt'
   | 'rest';
@@ -24,6 +33,7 @@ export interface PlantEntity extends SpatialItem {
   regrowDuration: number;
   scale: number;
   rotationY: number;
+  biome: BiomeId;
 }
 
 export interface CreatureEntity extends SpatialItem {
@@ -34,6 +44,8 @@ export interface CreatureEntity extends SpatialItem {
   heading: number;
   energy: number;
   maxEnergy: number;
+  health: number;
+  maxHealth: number;
   hunger: number;
   speed: number;
   maxSpeed: number;
@@ -50,6 +62,21 @@ export interface CreatureEntity extends SpatialItem {
   age: number;
   stridePhase: number;
   playerControlled: boolean;
+  homeBiome: BiomeId;
+  dashTimer: number;
+  dashCooldown: number;
+  hasteTimer: number;
+  hasteCooldown: number;
+  recoveryTimer: number;
+  injuredTimer: number;
+  biteCooldown: number;
+  grazingProgress: number;
+  grazingPlantId: number | null;
+  packId: number;
+  territoryX: number;
+  territoryZ: number;
+  escapeStyle: EscapeStyle;
+  escapeDirSign: number;
 }
 
 export interface TreeObstacle extends SpatialItem {
@@ -57,6 +84,8 @@ export interface TreeObstacle extends SpatialItem {
   radius: number;
   scale: number;
   rotationY: number;
+  biome: BiomeId;
+  colorVariation: number;
 }
 
 export interface RockProp {
@@ -67,6 +96,8 @@ export interface RockProp {
   scaleY: number;
   scaleZ: number;
   rotationY: number;
+  biome: BiomeId;
+  tint: number;
 }
 
 export interface GrassProp {
@@ -76,4 +107,5 @@ export interface GrassProp {
   scale: number;
   rotationY: number;
   tint: number;
+  biome: BiomeId;
 }

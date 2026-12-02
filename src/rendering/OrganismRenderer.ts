@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CreatureEntity } from '../types/organism';
+import type { BiomeId } from '../types/world';
+import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
 
 interface CreatureRig {
   root: THREE.Group;
@@ -19,6 +21,10 @@ export class OrganismRenderer {
   // Shared geometries & materials across all creatures
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
   private readonly sharedMaterials: THREE.Material[] = [];
+  private readonly biomeMaterials = new Map<
+    string,
+    { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial }
+  >();
 
   private readonly herbBodyGeom: THREE.BufferGeometry;
   private readonly herbHeadGeom: THREE.BufferGeometry;
@@ -144,8 +150,8 @@ export class OrganismRenderer {
       if (!rig) {
         rig =
           c.type === 'herbivore'
-            ? this.createHerbivoreRig()
-            : this.createCarnivoreRig();
+            ? this.createHerbivoreRig(c.homeBiome)
+            : this.createCarnivoreRig(c.homeBiome);
         rig.root.traverse((obj) => {
           obj.userData.creatureId = c.id;
         });
@@ -161,39 +167,108 @@ export class OrganismRenderer {
       rig.root.position.set(c.x, c.y, c.z);
       rig.root.rotation.y = c.heading;
 
-      // Stride animation
-      const speedNorm = c.maxSpeed > 0 ? Math.min(1, c.speed / c.maxSpeed) : 0;
-      const swing = Math.sin(c.stridePhase) * 0.55 * speedNorm;
-      const bob = Math.abs(Math.cos(c.stridePhase)) * 0.08 * speedNorm;
+      // Stride, hunter pounce jump, and herbivore swift dash animations
+      const speedNorm = c.maxSpeed > 0 ? Math.min(1.6, c.speed / c.maxSpeed) : 0;
+      const swing = Math.sin(c.stridePhase) * 0.55 * Math.min(1.2, speedNorm);
+      const bob = Math.abs(Math.cos(c.stridePhase)) * 0.08 * Math.min(1.2, speedNorm);
 
-      rig.bodyGroup.position.y = bob;
-      rig.legs[0].rotation.x = swing;
-      rig.legs[1].rotation.x = -swing;
-      rig.legs[2].rotation.x = -swing;
-      rig.legs[3].rotation.x = swing;
+      let jumpArc = 0;
+      let pitch = 0;
+      let roll = 0;
+      let stretchZ = 1;
+      let legSwingScale = 1;
+
+      if (c.dashTimer > 0) {
+        if (c.type === 'carnivore') {
+          // Fox-style high pounce jump arc with upward takeoff -> nose-dive landing
+          const progress = Math.max(0, Math.min(1, 1 - c.dashTimer / 0.68));
+          jumpArc = Math.sin(progress * Math.PI) * 1.15;
+          pitch = (progress - 0.45) * 0.65;
+          stretchZ = 1.08;
+          legSwingScale = 0.25;
+        } else {
+          // Herbivore grounded swift dash / speed boost
+          jumpArc = 0;
+          pitch = 0.14;
+          stretchZ = 1.1;
+          legSwingScale = 1.25;
+        }
+      } else if (c.injuredTimer > 0) {
+        // Wounded slow limp wobble
+        pitch = 0.15;
+        roll = Math.sin(c.stridePhase * 1.4) * 0.15;
+        legSwingScale = 0.6;
+      } else if (c.state === 'graze' && c.grazingProgress > 0) {
+        // Grazing nibble bobbing head down toward bush
+        pitch = 0.26 + Math.sin(c.age * 9) * 0.08;
+        legSwingScale = 0.15;
+      } else if (c.recoveryTimer > 0 && c.type === 'carnivore') {
+        jumpArc = -0.07;
+        pitch = 0.08;
+      }
+
+      rig.bodyGroup.position.y = bob + jumpArc;
+      rig.bodyGroup.rotation.x = pitch;
+      rig.bodyGroup.rotation.z = roll;
+      rig.bodyGroup.scale.set(1, 1, stretchZ);
+      rig.legs[0].rotation.x = swing * legSwingScale;
+      rig.legs[1].rotation.x = -swing * legSwingScale;
+      rig.legs[2].rotation.x = -swing * legSwingScale;
+      rig.legs[3].rotation.x = swing * legSwingScale;
     }
   }
 
-  private createHerbivoreRig(): CreatureRig {
+  private getHabitatMaterials(
+    type: 'herbivore' | 'carnivore',
+    biome: BiomeId
+  ): { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial } {
+    const key = `${type}:${biome}`;
+    const existing = this.biomeMaterials.get(key);
+    if (existing) return existing;
+
+    const def = BIOME_DEFINITIONS[biome];
+    const body = new THREE.MeshStandardMaterial({
+      color:
+        type === 'herbivore' ? def.herbivoreCoatColor : def.carnivoreCoatColor,
+      roughness: type === 'herbivore' ? 0.78 : 0.7,
+    });
+    const accent = new THREE.MeshStandardMaterial({
+      color:
+        type === 'herbivore'
+          ? def.herbivoreAccentColor
+          : def.carnivoreAccentColor,
+      roughness: type === 'herbivore' ? 0.8 : 0.75,
+    });
+    this.sharedMaterials.push(body, accent);
+    const pair = { body, accent };
+    this.biomeMaterials.set(key, pair);
+    return pair;
+  }
+
+  private createHerbivoreRig(biome: BiomeId): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getHabitatMaterials(
+      'herbivore',
+      biome
+    );
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
 
-    const torso = new THREE.Mesh(this.herbBodyGeom, this.herbBodyMat);
+    const torso = new THREE.Mesh(this.herbBodyGeom, bodyMat);
     torso.position.set(0, 0.74, 0);
     torso.castShadow = true;
     torso.receiveShadow = true;
     bodyGroup.add(torso);
 
-    const head = new THREE.Mesh(this.herbHeadGeom, this.herbAccentMat);
+    const head = new THREE.Mesh(this.herbHeadGeom, accentMat);
     head.position.set(0, 1.15, 0.56);
     head.castShadow = true;
     bodyGroup.add(head);
 
-    const earL = new THREE.Mesh(this.herbEarGeom, this.herbBodyMat);
+    const earL = new THREE.Mesh(this.herbEarGeom, bodyMat);
     earL.position.set(-0.15, 1.44, 0.45);
     earL.rotation.z = 0.25;
-    const earR = new THREE.Mesh(this.herbEarGeom, this.herbBodyMat);
+    const earR = new THREE.Mesh(this.herbEarGeom, bodyMat);
     earR.position.set(0.15, 1.44, 0.45);
     earR.rotation.z = -0.25;
     bodyGroup.add(earL, earR);
@@ -213,7 +288,7 @@ export class OrganismRenderer {
 
     const legs: THREE.Mesh[] = [];
     for (const [lx, ly, lz] of legPositions) {
-      const leg = new THREE.Mesh(this.herbLegGeom, this.herbAccentMat);
+      const leg = new THREE.Mesh(this.herbLegGeom, accentMat);
       leg.position.set(lx, ly, lz);
       leg.castShadow = true;
       bodyGroup.add(leg);
@@ -223,34 +298,38 @@ export class OrganismRenderer {
     return { root, bodyGroup, legs };
   }
 
-  private createCarnivoreRig(): CreatureRig {
+  private createCarnivoreRig(biome: BiomeId): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getHabitatMaterials(
+      'carnivore',
+      biome
+    );
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
 
-    const torso = new THREE.Mesh(this.carnBodyGeom, this.carnBodyMat);
+    const torso = new THREE.Mesh(this.carnBodyGeom, bodyMat);
     torso.position.set(0, 0.82, 0);
     torso.castShadow = true;
     torso.receiveShadow = true;
     bodyGroup.add(torso);
 
-    const head = new THREE.Mesh(this.carnHeadGeom, this.carnBodyMat);
+    const head = new THREE.Mesh(this.carnHeadGeom, bodyMat);
     head.position.set(0, 1.12, 0.74);
     head.castShadow = true;
     bodyGroup.add(head);
 
-    const snout = new THREE.Mesh(this.carnSnoutGeom, this.carnAccentMat);
+    const snout = new THREE.Mesh(this.carnSnoutGeom, accentMat);
     snout.position.set(0, 1.04, 1.12);
     snout.castShadow = true;
     bodyGroup.add(snout);
 
-    const earL = new THREE.Mesh(this.carnEarGeom, this.carnAccentMat);
+    const earL = new THREE.Mesh(this.carnEarGeom, accentMat);
     earL.position.set(-0.17, 1.44, 0.65);
-    const earR = new THREE.Mesh(this.carnEarGeom, this.carnAccentMat);
+    const earR = new THREE.Mesh(this.carnEarGeom, accentMat);
     earR.position.set(0.17, 1.44, 0.65);
     bodyGroup.add(earL, earR);
 
-    const tail = new THREE.Mesh(this.carnTailGeom, this.carnAccentMat);
+    const tail = new THREE.Mesh(this.carnTailGeom, accentMat);
     tail.position.set(0, 0.92, -0.95);
     tail.rotation.x = 0.45;
     tail.castShadow = true;
@@ -271,7 +350,7 @@ export class OrganismRenderer {
 
     const legs: THREE.Mesh[] = [];
     for (const [lx, ly, lz] of legPositions) {
-      const leg = new THREE.Mesh(this.carnLegGeom, this.carnAccentMat);
+      const leg = new THREE.Mesh(this.carnLegGeom, accentMat);
       leg.position.set(lx, ly, lz);
       leg.castShadow = true;
       bodyGroup.add(leg);
@@ -283,6 +362,7 @@ export class OrganismRenderer {
 
   dispose(): void {
     this.clearRigs();
+    this.biomeMaterials.clear();
     for (const g of this.sharedGeometries) g.dispose();
     for (const m of this.sharedMaterials) m.dispose();
   }

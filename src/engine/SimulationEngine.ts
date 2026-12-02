@@ -17,9 +17,11 @@ import type {
   SimStats,
   SimStatus,
 } from '../types/simulation';
+import type { WeatherType } from '../types/world';
 import { DayNightCycle } from '../world/DayNightCycle';
 import { EnvironmentSystem } from '../world/EnvironmentSystem';
 import { TerrainGenerator } from '../world/TerrainGenerator';
+import { WeatherSystem } from '../world/WeatherSystem';
 import { SeededRandom } from './Random';
 import { SpatialGrid } from './SpatialGrid';
 
@@ -34,10 +36,10 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   plantRegrowDelay: 10,
   initialHerbivores: 56,
   initialCarnivores: 10,
-  treesPerChunk: 9,
-  rocksPerChunk: 7,
-  grassPerChunk: 140,
-  dayDurationSeconds: 90,
+  treesPerChunk: 14,
+  rocksPerChunk: 10,
+  grassPerChunk: 160,
+  dayDurationSeconds: 300, // 5-minute full day/night cycle at 1x speed
   enableDayNight: true,
 };
 
@@ -56,13 +58,15 @@ const BIO_ENERGY_REGEN_PER_SEC = 4.0;
 
 /**
  * Decoupled fixed-timestep simulation engine for Echoes of Evolution (Phase 1),
- * supporting both Ecosystem Keeper tools and 3rd-person Creature Possession.
+ * supporting IRL biomes, climate-logical weather, day/night cycles,
+ * Ecosystem Keeper tools, and 3rd-person Creature Possession.
  */
 export class SimulationEngine {
   readonly config: SimConfig;
   terrain!: TerrainGenerator;
   readonly environment = new EnvironmentSystem();
   readonly dayNight: DayNightCycle;
+  readonly weather = new WeatherSystem();
 
   herbivores: CreatureEntity[] = [];
   carnivores: CreatureEntity[] = [];
@@ -90,14 +94,24 @@ export class SimulationEngine {
   private starvedCount = 0;
   private worldVersion = 0;
 
+  // Active focal coordinate (camera target or possessed creature)
+  private focusX = 0;
+  private focusZ = 0;
+
   // Hybrid playable state
   private bioEnergy = MAX_BIO_ENERGY;
   private activeTool: KeeperTool = 'observe';
   private possessedId: number | null = null;
   private playerScore = 0;
-  private playerInput: PlayerInput = { forward: 0, turn: 0, sprint: false };
+  private playerInput: PlayerInput = {
+    forward: 0,
+    turn: 0,
+    sprint: false,
+    dash: false,
+  };
   private ecosystemAliveSeconds = 0;
   private ecosystemExtinct = false;
+  private nextPackId = 1;
 
   constructor(config: Partial<SimConfig> = {}) {
     this.config = { ...DEFAULT_SIM_CONFIG, ...config };
@@ -133,6 +147,31 @@ export class SimulationEngine {
 
   setPlayerInput(input: PlayerInput): void {
     this.playerInput = input;
+  }
+
+  /**
+   * Updates the active focal coordinate so biome-aware weather stays
+   * logically valid wherever the camera or possessed creature moves.
+   */
+  setFocusPosition(x: number, z: number): void {
+    this.focusX = x;
+    this.focusZ = z;
+    const focalBiome = this.terrain.getBiomeAt(x, z);
+    this.weather.ensureBiomeCompatibility(focalBiome, this.rng);
+  }
+
+  setWeather(weather: WeatherType): boolean {
+    const focalBiome = this.terrain.getBiomeAt(this.focusX, this.focusZ);
+    return this.weather.setWeather(weather, focalBiome);
+  }
+
+  setWeatherAuto(): void {
+    this.weather.setAuto(true);
+  }
+
+  setDayDuration(seconds: number): void {
+    this.config.dayDurationSeconds = seconds;
+    this.dayNight.setDayDuration(seconds);
   }
 
   getPossessedEntity(): CreatureEntity | null {
@@ -187,7 +226,7 @@ export class SimulationEngine {
   releasePossession(): void {
     this.clearPlayerFlag();
     this.possessedId = null;
-    this.playerInput = { forward: 0, turn: 0, sprint: false };
+    this.playerInput = { forward: 0, turn: 0, sprint: false, dash: false };
   }
 
   /**
@@ -223,10 +262,38 @@ export class SimulationEngine {
         return true;
       }
       case 'spawnCarnivore': {
-        const carnivore = this.factory.createCarnivore(this.terrain, this.rng, {
-          x,
-          z,
-        });
+        let nearestPack: {
+          packId: number;
+          territoryX: number;
+          territoryZ: number;
+        } | null = null;
+        let bestDistSq = 36 * 36;
+        for (let i = 0; i < this.carnivores.length; i++) {
+          const other = this.carnivores[i];
+          if (!other.alive) continue;
+          const dx = other.x - x;
+          const dz = other.z - z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            nearestPack = {
+              packId: other.packId,
+              territoryX: other.territoryX,
+              territoryZ: other.territoryZ,
+            };
+          }
+        }
+        const packInfo = nearestPack ?? {
+          packId: this.nextPackId++,
+          territoryX: x,
+          territoryZ: z,
+        };
+        const carnivore = this.factory.createCarnivore(
+          this.terrain,
+          this.rng,
+          { x, z },
+          packInfo
+        );
         this.carnivores.push(carnivore);
         this.bioEnergy -= cost;
         return true;
@@ -314,12 +381,26 @@ export class SimulationEngine {
           type: possessedEntity.type,
           energy: possessedEntity.energy,
           maxEnergy: possessedEntity.maxEnergy,
+          health: possessedEntity.health,
+          maxHealth: possessedEntity.maxHealth,
+          injured: possessedEntity.injuredTimer > 0,
           hunger: possessedEntity.hunger,
           state: possessedEntity.state,
           alive: possessedEntity.alive,
           score: this.playerScore,
+          escapeStyle: possessedEntity.escapeStyle,
+          dashActive: possessedEntity.dashTimer > 0,
+          dashCooldown: possessedEntity.dashCooldown,
         }
       : null;
+
+    const activeWeather = this.weather.getActiveWeather();
+    const biome = this.terrain.getBiomeInfoAt(
+      this.focusX,
+      this.focusZ,
+      this.dayNight.timeOfDay,
+      activeWeather
+    );
 
     return {
       status: this.status,
@@ -328,8 +409,12 @@ export class SimulationEngine {
       elapsedTime: this.elapsedTime,
       tickCount: this.tickCount,
       timeOfDay: this.dayNight.timeOfDay,
+      dayPhase: this.dayNight.getPhaseLabel(),
       dayNumber: this.dayNight.dayNumber,
+      dayDurationSeconds: this.dayNight.dayDurationSeconds,
       enableDayNight: this.dayNight.enabled,
+      biome,
+      weather: this.weather.getSnapshot(biome.id),
       plantCount: this.environment.plants.length,
       availablePlantCount: this.availablePlantCount,
       herbivoreCount: aliveHerbivores,
@@ -360,6 +445,11 @@ export class SimulationEngine {
     this.environment.populateEcosystem(this.terrain, this.config, this.rng);
     this.dayNight.reset(this.config.enableDayNight);
 
+    this.focusX = 0;
+    this.focusZ = 0;
+    const spawnBiome = this.terrain.getBiomeAt(0, 0);
+    this.weather.reset(spawnBiome, this.rng);
+
     this.plantGrid = new SpatialGrid<PlantEntity>(12);
     this.herbivoreGrid = new SpatialGrid<CreatureEntity>(12);
     this.carnivoreGrid = new SpatialGrid<CreatureEntity>(12);
@@ -375,8 +465,28 @@ export class SimulationEngine {
     }
 
     this.carnivores = [];
+    const packCount = Math.max(2, Math.ceil(this.config.initialCarnivores / 3));
+    const packAnchors = this.factory.pickPackAnchors(
+      this.terrain,
+      this.rng,
+      packCount
+    );
+    this.nextPackId = packCount + 1;
     for (let i = 0; i < this.config.initialCarnivores; i++) {
-      this.carnivores.push(this.factory.createCarnivore(this.terrain, this.rng));
+      const anchor = packAnchors[i % packAnchors.length];
+      const angle = this.rng.range(0, Math.PI * 2);
+      const offset = this.rng.range(4, 16);
+      this.carnivores.push(
+        this.factory.createCarnivore(
+          this.terrain,
+          this.rng,
+          {
+            x: anchor.territoryX + Math.cos(angle) * offset,
+            z: anchor.territoryZ + Math.sin(angle) * offset,
+          },
+          anchor
+        )
+      );
     }
 
     this.accumulator = 0;
@@ -390,7 +500,7 @@ export class SimulationEngine {
     this.activePing = null;
     this.possessedId = null;
     this.playerScore = 0;
-    this.playerInput = { forward: 0, turn: 0, sprint: false };
+    this.playerInput = { forward: 0, turn: 0, sprint: false, dash: false };
     this.ecosystemAliveSeconds = 0;
     this.ecosystemExtinct = false;
     this.worldVersion += 1;
@@ -414,8 +524,9 @@ export class SimulationEngine {
       }
     }
 
-    // 1. Update plant regrowth & rebuild dynamic spatial grids
-    this.availablePlantCount = this.environment.update(dt);
+    // 1. Update plant regrowth (boosted by rain) & rebuild dynamic spatial grids
+    const regrowMult = this.weather.getPlantRegrowMultiplier();
+    this.availablePlantCount = this.environment.update(dt, regrowMult);
 
     this.plantGrid.clear();
     const plants = this.environment.plants;
@@ -445,6 +556,7 @@ export class SimulationEngine {
 
     // 2. Evaluate decisions + movement
     const counters = { eatenPlants: 0, preyCaught: 0, playerScored: 0 };
+    const weatherSpeedMult = this.weather.getCreatureSpeedMultiplier();
 
     for (let i = 0; i < this.herbivores.length; i++) {
       const h = this.herbivores[i];
@@ -455,12 +567,14 @@ export class SimulationEngine {
           this.playerInput,
           this.terrain,
           this.treeGrid,
-          dt
+          dt,
+          weatherSpeedMult
         );
         this.interactionSystem.resolvePlayerInteractions(
           h,
           this.plantGrid,
           this.herbivoreGrid,
+          dt,
           counters
         );
       } else {
@@ -478,7 +592,8 @@ export class SimulationEngine {
           intent,
           this.terrain,
           this.treeGrid,
-          dt
+          dt,
+          weatherSpeedMult
         );
       }
     }
@@ -492,18 +607,21 @@ export class SimulationEngine {
           this.playerInput,
           this.terrain,
           this.treeGrid,
-          dt
+          dt,
+          weatherSpeedMult
         );
         this.interactionSystem.resolvePlayerInteractions(
           c,
           this.plantGrid,
           this.herbivoreGrid,
+          dt,
           counters
         );
       } else {
         const intent = this.interactionSystem.evaluateCarnivore(
           c,
           this.herbivoreGrid,
+          this.carnivoreGrid,
           this.rng,
           dt,
           counters
@@ -513,7 +631,8 @@ export class SimulationEngine {
           intent,
           this.terrain,
           this.treeGrid,
-          dt
+          dt,
+          weatherSpeedMult
         );
       }
     }
@@ -534,8 +653,10 @@ export class SimulationEngine {
       this.ecosystemExtinct = true;
     }
 
-    // 5. Atmosphere clock
+    // 5. Atmosphere clocks (Day/Night & Biome-aware Weather)
     this.dayNight.update(dt);
+    const focalBiome = this.terrain.getBiomeAt(this.focusX, this.focusZ);
+    this.weather.update(dt, focalBiome, this.rng);
   }
 
   private findCreatureById(id: number): CreatureEntity | null {

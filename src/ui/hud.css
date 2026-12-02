@@ -55,6 +55,30 @@
   font-weight: 600;
 }
 
+.climate-row {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.climate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #d0d7de;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.climate-pill strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
 .balance-badge {
   margin-top: 8px;
   display: inline-flex;
@@ -199,6 +223,10 @@
 
 .bar-energy {
   background: linear-gradient(90deg, #3eb049, #7ce38b);
+}
+
+.bar-health {
+  background: linear-gradient(90deg, #e05252, #ff8585);
 }
 
 .bar-hunger {

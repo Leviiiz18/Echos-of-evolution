@@ -1,9 +1,20 @@
 import { SeededRandom } from '../engine/Random';
+import type { BiomeId, BiomeInfo, ClimateSample, WeatherType } from '../types/world';
+import {
+  BIOME_DEFINITIONS,
+  classifyBiome,
+  computeAmbientTemperatureC,
+  evaluateBiomeGroundColor,
+} from './BiomeSystem';
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
 
 /**
- * Unbounded procedural 2D FBM terrain generator.
- * Evaluates deterministic terrain height, slope, normal, and biome coloring
- * at any (x, z) coordinate in an endless open world.
+ * Unbounded procedural 2D FBM terrain and climate generator.
+ * Evaluates deterministic terrain height, slope, normal, climate, biome, and
+ * biome-blended coloring at any (x, z) coordinate in an endless open world.
  */
 export class TerrainGenerator {
   readonly seed: number;
@@ -20,6 +31,34 @@ export class TerrainGenerator {
   }
 
   /**
+   * Evaluates deterministic regional climate (temperature 0..1, moisture 0..1)
+   * at world (x, z) before altitude lapse-rate adjustment.
+   */
+  getRawClimateAt(x: number, z: number): ClimateSample {
+    const tempRaw = this.fbm(x * 0.0044 + 137.4, z * 0.0044 - 89.2, 3);
+    const moistRaw = this.fbm(x * 0.0046 - 211.7, z * 0.0046 + 164.5, 3);
+
+    // Stretch FBM [0.25..0.75] range to [0..1] so extreme biomes (desert/tundra/rainforest) form naturally
+    const temperature = clamp01((tempRaw - 0.25) / 0.5);
+    const moisture = clamp01((moistRaw - 0.25) / 0.5);
+    return { temperature, moisture };
+  }
+
+  /**
+   * Evaluates effective climate at world (x, z), including elevation cooling.
+   */
+  getClimateAt(x: number, z: number, height?: number): ClimateSample {
+    const raw = this.getRawClimateAt(x, z);
+    const h = height ?? this.getHeightAt(x, z);
+    const heightRatio = this.maxHeight > 0 ? h / this.maxHeight : 0;
+    const lapseCooling = Math.max(0, heightRatio - 0.45) * 0.36;
+    return {
+      temperature: clamp01(raw.temperature - lapseCooling),
+      moisture: raw.moisture,
+    };
+  }
+
+  /**
    * Returns continuous procedural terrain height at any world (x, z).
    */
   getHeightAt(x: number, z: number): number {
@@ -28,13 +67,71 @@ export class TerrainGenerator {
     // Medium meadow undulations
     const meso = this.fbm(x * 0.017 + 19.3, z * 0.017 - 11.7, 3);
     // Subtle ridges in elevated regions
-    const ridgeRaw = 1 - Math.abs(this.fbm(x * 0.011 - 43.1, z * 0.011 + 27.9, 2) * 2 - 1);
+    const ridgeRaw =
+      1 - Math.abs(this.fbm(x * 0.011 - 43.1, z * 0.011 + 27.9, 2) * 2 - 1);
     const ridge = ridgeRaw * ridgeRaw;
 
-    // Gentle valley floor around origin so starting herds spawn in lush open terrain
-    const baseHeight = macro * this.maxHeight * 0.72 + meso * this.maxHeight * 0.28;
-    const highlandBlend = Math.max(0, (macro - 0.52) / 0.48);
-    return baseHeight + ridge * highlandBlend * this.maxHeight * 0.65;
+    // Gentle dunes in arid warm regions
+    const rawClimate = this.getRawClimateAt(x, z);
+    const aridFactor =
+      clamp01((rawClimate.temperature - 0.55) * 2.2) *
+      clamp01((0.35 - rawClimate.moisture) * 3.0);
+    const duneWave =
+      (Math.sin(x * 0.065 + z * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.2;
+
+    const baseHeight =
+      macro * this.maxHeight * 0.7 + meso * this.maxHeight * 0.26;
+    const highlandBlend = Math.max(0, (macro - 0.5) / 0.5);
+    // Keep the immediate origin clearing a gentle valley floor for starting herds
+    const distFromOrigin = Math.hypot(x, z);
+    const originValleyEase = clamp01((distFromOrigin - 24) / 80);
+    const mountainBoost =
+      ridge * highlandBlend * this.maxHeight * 0.7 * originValleyEase;
+
+    return (
+      baseHeight * (1 - aridFactor * 0.35) +
+      mountainBoost * (1 - aridFactor * 0.65) +
+      aridFactor * duneWave
+    );
+  }
+
+  /**
+   * Returns the classified IRL biome at world (x, z).
+   */
+  getBiomeAt(x: number, z: number, height?: number): BiomeId {
+    const h = height ?? this.getHeightAt(x, z);
+    const heightRatio = this.maxHeight > 0 ? h / this.maxHeight : 0;
+    const climate = this.getClimateAt(x, z, h);
+    return classifyBiome(climate.temperature, climate.moisture, heightRatio);
+  }
+
+  /**
+   * Returns full biome metadata and realistic ambient temperature (°C) at (x, z).
+   */
+  getBiomeInfoAt(
+    x: number,
+    z: number,
+    timeOfDay = 0.5,
+    weather: WeatherType = 'clear'
+  ): BiomeInfo {
+    const h = this.getHeightAt(x, z);
+    const heightRatio = this.maxHeight > 0 ? h / this.maxHeight : 0;
+    const climate = this.getClimateAt(x, z, h);
+    const id = classifyBiome(climate.temperature, climate.moisture, heightRatio);
+    const def = BIOME_DEFINITIONS[id];
+    const temperatureC = computeAmbientTemperatureC(
+      id,
+      climate.temperature,
+      timeOfDay,
+      weather
+    );
+    return {
+      id,
+      name: def.name,
+      temperature: climate.temperature,
+      moisture: climate.moisture,
+      temperatureC,
+    };
   }
 
   /**
@@ -69,37 +166,26 @@ export class TerrainGenerator {
   }
 
   /**
-   * Computes RGB [0..1] vertex color from elevation, slope, and subtle noise variation.
+   * Computes smooth biome-blended RGB [0..1] vertex color from climate, elevation,
+   * slope, and subtle local variation.
    */
-  getColorAt(x: number, z: number, height: number, slope: number): [number, number, number] {
-    const tint = (this.valueNoise(x * 0.04, z * 0.04) - 0.5) * 0.08;
+  getColorAt(
+    x: number,
+    z: number,
+    height: number,
+    slope: number
+  ): [number, number, number] {
+    const tint = (this.valueNoise(x * 0.045, z * 0.045) - 0.5) * 0.075;
+    const heightRatio = this.maxHeight > 0 ? height / this.maxHeight : 0;
+    const climate = this.getClimateAt(x, z, height);
 
-    if (slope > 0.42 || height > this.maxHeight * 0.92) {
-      // Rocky highland ridge
-      const t = Math.min(1, Math.max(0, (height - this.maxHeight * 0.65) / (this.maxHeight * 0.6)));
-      return [
-        0.39 + t * 0.14 + tint * 0.5,
-        0.37 + t * 0.12 + tint * 0.5,
-        0.32 + t * 0.11 + tint * 0.5,
-      ];
-    }
-
-    if (height < this.maxHeight * 0.28) {
-      // Rich lowland grass
-      return [
-        0.19 + tint * 0.5,
-        0.47 + tint,
-        0.17 + tint * 0.3,
-      ];
-    }
-
-    // Rolling savanna / open meadow gradient
-    const norm = Math.max(0, Math.min(1, height / this.maxHeight));
-    return [
-      0.24 + norm * 0.15 + tint * 0.6,
-      0.5 + (1 - norm * 0.32) * 0.1 + tint,
-      0.19 + norm * 0.06 + tint * 0.3,
-    ];
+    return evaluateBiomeGroundColor(
+      climate.temperature,
+      climate.moisture,
+      heightRatio,
+      slope,
+      tint
+    );
   }
 
   private buildPermutation(seed: number): Uint8Array {

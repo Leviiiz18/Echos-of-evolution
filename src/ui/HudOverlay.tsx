@@ -1,4 +1,5 @@
 import type { SimStats } from '../types/simulation';
+import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
 
 interface HudOverlayProps {
   stats: SimStats;
@@ -19,19 +20,27 @@ function formatElapsed(seconds: number): string {
   return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
+const ESCAPE_LABELS: Record<string, string> = {
+  swift_dash: 'Swift Dash',
+  zigzag_sprint: 'Zig-Zag Sprint',
+  gallop_boost: 'Gallop Boost',
+  evasive_veer: 'Evasive Veer',
+};
+
 export function HudOverlay({
   stats,
   onPlayRandom,
   onExitPossession,
 }: HudOverlayProps) {
   const possessed = stats.possessed;
+  const biomeDef = BIOME_DEFINITIONS[stats.biome.id];
 
   return (
     <div className="hud-top">
       <div className="hud-card">
         <div className="brand-title">Echoes of Evolution</div>
         <div className="brand-subtitle">
-          Phase 1 · Open-World Ecosystem &amp; Hybrid Play
+          Phase 1 · Open-World Biomes, Weather &amp; Hybrid Play
         </div>
         <div className="meta-row">
           <span className="meta-item">
@@ -39,7 +48,7 @@ export function HudOverlay({
           </span>
           <span className="meta-item">
             Day <strong>{stats.dayNumber}</strong> ·{' '}
-            <strong>{formatClock(stats.timeOfDay)}</strong>
+            <strong>{formatClock(stats.timeOfDay)}</strong> ({stats.dayPhase})
           </span>
           <span className="meta-item">
             Sim: <strong>{formatElapsed(stats.elapsedTime)}</strong>
@@ -49,6 +58,21 @@ export function HudOverlay({
           </span>
           <span className="meta-item">
             Seed: <strong>{stats.seed}</strong>
+          </span>
+        </div>
+
+        <div className="climate-row">
+          <span className="climate-pill">
+            <span
+              className="dot"
+              style={{ background: biomeDef.badgeColor }}
+            />
+            <span>{stats.biome.name}</span>
+            <strong>{stats.biome.temperatureC}°C</strong>
+          </span>
+          <span className="climate-pill">
+            <span>Weather:</span>
+            <strong>{stats.weather.label}</strong>
           </span>
         </div>
 
@@ -76,6 +100,25 @@ export function HudOverlay({
             >
               Exit (Esc)
             </button>
+          </div>
+
+          <div className="bar-wrap">
+            <div className="bar-label-row">
+              <span>
+                Health{possessed.injured ? ' (Injured — Limping)' : ''}
+              </span>
+              <span>
+                {Math.round(possessed.health)} / {possessed.maxHealth}
+              </span>
+            </div>
+            <div className="bar-track">
+              <div
+                className="bar-fill bar-health"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (possessed.health / possessed.maxHealth) * 100))}%`,
+                }}
+              />
+            </div>
           </div>
 
           <div className="bar-wrap">
@@ -115,6 +158,21 @@ export function HudOverlay({
               {possessed.type === 'herbivore' ? 'Plants Grazed' : 'Prey Caught'}
             </span>
             <span className="stat-value">{possessed.score}</span>
+          </div>
+
+          <div className="stat-line" style={{ fontSize: '12px' }}>
+            <span className="stat-label">
+              {possessed.type === 'herbivore'
+                ? `Dash (${ESCAPE_LABELS[possessed.escapeStyle] ?? 'Swift Dash'})`
+                : 'Pounce Jump [Space]'}
+            </span>
+            <span className="stat-value">
+              {possessed.dashActive
+                ? 'Active!'
+                : possessed.dashCooldown > 0
+                  ? `${possessed.dashCooldown.toFixed(1)}s`
+                  : 'Ready'}
+            </span>
           </div>
 
           {!possessed.alive && (

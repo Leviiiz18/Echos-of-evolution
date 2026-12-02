@@ -51,7 +51,7 @@ export function ControlBar({
     status === 'running' ? 'btn btn-paused' : 'btn btn-primary';
 
   const hintText = isPossessing
-    ? 'WASD / Arrows: Move · Shift: Sprint · Drag: Look Around · Esc: Return to Keeper'
+    ? 'WASD / Arrows: Move · Shift: Sprint · Space: Pounce / Swift Dash · Drag: Look · Esc: Keeper'
     : activeTool === 'observe'
       ? 'Click Play Random Creature to spawn into life · [2-5] Keeper Tools · Drag: Orbit · Right-Drag: Pan'
       : 'Click anywhere on terrain to use tool · [1] or Esc to return to Observe';

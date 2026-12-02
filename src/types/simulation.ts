@@ -1,4 +1,5 @@
-import type { BehaviorState } from './organism';
+import type { BehaviorState, EscapeStyle } from './organism';
+import type { BiomeInfo, WeatherSnapshot } from './world';
 
 export type SimStatus = 'idle' | 'running' | 'paused';
 
@@ -15,6 +16,7 @@ export interface PlayerInput {
   forward: number; // -1..1
   turn: number;    // -1..1
   sprint: boolean;
+  dash: boolean;
 }
 
 export interface PingBeacon {
@@ -30,10 +32,16 @@ export interface PossessedSnapshot {
   type: 'herbivore' | 'carnivore';
   energy: number;
   maxEnergy: number;
+  health: number;
+  maxHealth: number;
+  injured: boolean;
   hunger: number;
   state: BehaviorState;
   alive: boolean;
   score: number;
+  escapeStyle: EscapeStyle;
+  dashActive: boolean;
+  dashCooldown: number;
 }
 
 export interface SimConfig {
@@ -61,8 +69,12 @@ export interface SimStats {
   elapsedTime: number;
   tickCount: number;
   timeOfDay: number;
+  dayPhase: string;
   dayNumber: number;
+  dayDurationSeconds: number;
   enableDayNight: boolean;
+  biome: BiomeInfo;
+  weather: WeatherSnapshot;
   plantCount: number;
   availablePlantCount: number;
   herbivoreCount: number;
