@@ -1,32 +1,17 @@
 import { SeededRandom } from '../engine/Random';
-import type { CreatureEntity, EscapeStyle } from '../types/organism';
-import type { BiomeId } from '../types/world';
+import {
+  createFounderGenome,
+  expressPhenotype,
+  type Genome,
+} from '../genetics/Genome';
+import type { CreatureEntity } from '../types/organism';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
+import { SPECIES_PROFILES } from './SpeciesCatalog';
 
-function pickEscapeStyle(biome: BiomeId, rng: SeededRandom): EscapeStyle {
-  const r = rng.next();
-  if (biome === 'temperate_meadow' || biome === 'taiga' || biome === 'alpine') {
-    if (r < 0.45) return 'swift_dash';
-    if (r < 0.72) return 'gallop_boost';
-    if (r < 0.88) return 'zigzag_sprint';
-    return 'evasive_veer';
-  }
-  if (biome === 'temperate_forest' || biome === 'rainforest') {
-    if (r < 0.36) return 'evasive_veer';
-    if (r < 0.68) return 'swift_dash';
-    if (r < 0.88) return 'zigzag_sprint';
-    return 'gallop_boost';
-  }
-  if (biome === 'savanna' || biome === 'desert') {
-    if (r < 0.4) return 'zigzag_sprint';
-    if (r < 0.72) return 'gallop_boost';
-    if (r < 0.92) return 'swift_dash';
-    return 'evasive_veer';
-  }
-  // tundra
-  if (r < 0.45) return 'swift_dash';
-  if (r < 0.75) return 'gallop_boost';
-  return 'zigzag_sprint';
+export interface OffspringOptions {
+  genome: Genome;
+  generation: number;
+  parentIds: [number, number];
 }
 
 export class OrganismFactory {
@@ -39,80 +24,43 @@ export class OrganismFactory {
   createHerbivore(
     terrain: TerrainGenerator,
     rng: SeededRandom,
-    atPos?: { x: number; z: number }
+    atPos?: { x: number; z: number },
+    offspring?: OffspringOptions
   ): CreatureEntity {
-    const pos = atPos
-      ? { x: atPos.x, y: terrain.getHeightAt(atPos.x, atPos.z), z: atPos.z }
-      : this.pickSpawnPoint(terrain, rng, terrain.ecosystemRadius * 0.85);
-    const homeBiome = terrain.getBiomeAt(pos.x, pos.z, pos.y);
-    const heading = rng.range(0, Math.PI * 2);
-    const escapeStyle = pickEscapeStyle(homeBiome, rng);
-
-    const speedBonus =
-      homeBiome === 'savanna' || homeBiome === 'desert' ? 1.06 : 1.0;
-    const energyBonus =
-      homeBiome === 'tundra' || homeBiome === 'alpine' ? 1.1 : 1.0;
-    const maxEnergy = Math.round(125 * energyBonus);
-
-    return {
-      id: this.nextCreatureId++,
-      type: 'herbivore',
-      x: pos.x,
-      y: pos.y,
-      z: pos.z,
-      vx: 0,
-      vz: 0,
-      heading,
-      energy: rng.range(90, 118) * energyBonus,
-      maxEnergy,
-      health: Math.round(100 * energyBonus),
-      maxHealth: Math.round(100 * energyBonus),
-      hunger: rng.range(15, 35),
-      speed: 0,
-      maxSpeed: rng.range(6.2, 6.9) * speedBonus,
-      turnRate:
-        escapeStyle === 'zigzag_sprint'
-          ? 5.8
-          : escapeStyle === 'swift_dash'
-            ? 5.4
-            : homeBiome === 'rainforest'
-              ? 5.2
-              : 4.8,
-      visionRange: escapeStyle === 'gallop_boost' ? 28 : 26,
-      catchRadius: 1.65,
-      basalDrain: 0.72,
-      moveDrain: 0.76,
-      hungerRate: 2.3,
-      state: 'wander',
-      wanderAngle: heading,
-      targetId: null,
-      alive: true,
-      age: 0,
-      stridePhase: rng.range(0, Math.PI * 2),
-      playerControlled: false,
-      homeBiome,
-      dashTimer: 0,
-      dashCooldown: 0,
-      hasteTimer: 0,
-      hasteCooldown: 0,
-      recoveryTimer: 0,
-      injuredTimer: 0,
-      biteCooldown: 0,
-      grazingProgress: 0,
-      grazingPlantId: null,
-      packId: 0,
-      territoryX: pos.x,
-      territoryZ: pos.z,
-      escapeStyle,
-      escapeDirSign: rng.next() < 0.5 ? 1 : -1,
-    };
+    return this.buildCreature(
+      'herbivore',
+      terrain,
+      rng,
+      atPos,
+      undefined,
+      offspring
+    );
   }
 
   createCarnivore(
     terrain: TerrainGenerator,
     rng: SeededRandom,
     atPos?: { x: number; z: number },
-    packInfo?: { packId: number; territoryX: number; territoryZ: number }
+    packInfo?: { packId: number; territoryX: number; territoryZ: number },
+    offspring?: OffspringOptions
+  ): CreatureEntity {
+    return this.buildCreature(
+      'carnivore',
+      terrain,
+      rng,
+      atPos,
+      packInfo,
+      offspring
+    );
+  }
+
+  private buildCreature(
+    type: 'herbivore' | 'carnivore',
+    terrain: TerrainGenerator,
+    rng: SeededRandom,
+    atPos?: { x: number; z: number },
+    packInfo?: { packId: number; territoryX: number; territoryZ: number },
+    offspring?: OffspringOptions
   ): CreatureEntity {
     const pos = atPos
       ? { x: atPos.x, y: terrain.getHeightAt(atPos.x, atPos.z), z: atPos.z }
@@ -120,39 +68,63 @@ export class OrganismFactory {
     const homeBiome = terrain.getBiomeAt(pos.x, pos.z, pos.y);
     const heading = rng.range(0, Math.PI * 2);
 
-    const speedBonus =
-      homeBiome === 'savanna' || homeBiome === 'desert' ? 1.05 : 1.0;
-    const energyBonus =
-      homeBiome === 'tundra' || homeBiome === 'alpine' ? 1.1 : 1.0;
-    const maxEnergy = Math.round(210 * energyBonus);
+    const genome =
+      offspring?.genome ?? createFounderGenome(type, homeBiome, rng);
+    const pheno = expressPhenotype(type, homeBiome, genome);
+    const speciesProfile = SPECIES_PROFILES[genome.speciesKind];
+    const isOffspring = Boolean(offspring);
+    const maturityAge = type === 'herbivore' ? 16 : 22;
+
+    const turnRate =
+      type === 'herbivore'
+        ? genome.escapeStyle === 'zigzag_sprint'
+          ? 5.8
+          : genome.escapeStyle === 'swift_dash'
+            ? 5.4
+            : homeBiome === 'rainforest'
+              ? 5.2
+              : 4.8
+        : homeBiome === 'rainforest'
+          ? 4.3
+          : 4.0;
+
+    const initialEnergyRatio = isOffspring
+      ? 0.56
+      : type === 'herbivore'
+        ? rng.range(0.72, 0.94)
+        : rng.range(0.76, 0.92);
 
     return {
       id: this.nextCreatureId++,
-      type: 'carnivore',
+      type,
       x: pos.x,
       y: pos.y,
       z: pos.z,
       vx: 0,
       vz: 0,
       heading,
-      energy: rng.range(160, 195) * energyBonus,
-      maxEnergy,
-      health: Math.round(140 * energyBonus),
-      maxHealth: Math.round(140 * energyBonus),
-      hunger: rng.range(38, 62),
+      energy: pheno.maxEnergy * initialEnergyRatio,
+      maxEnergy: pheno.maxEnergy,
+      health: pheno.maxHealth,
+      maxHealth: pheno.maxHealth,
+      hunger: isOffspring
+        ? 24
+        : type === 'herbivore'
+          ? rng.range(15, 35)
+          : rng.range(38, 62),
       speed: 0,
-      maxSpeed: rng.range(7.6, 8.4) * speedBonus,
-      turnRate: homeBiome === 'rainforest' ? 4.3 : 4.0,
-      visionRange: 34,
-      catchRadius: 1.95,
-      basalDrain: 0.45,
-      moveDrain: 0.5,
-      hungerRate: 1.55,
+      maxSpeed: pheno.maxSpeed,
+      turnRate,
+      visionRange: pheno.visionRange,
+      catchRadius: type === 'herbivore' ? 1.65 : 1.95,
+      basalDrain: pheno.basalDrain,
+      moveDrain: pheno.moveDrain,
+      hungerRate: type === 'herbivore' ? 2.3 : 1.55,
       state: 'wander',
       wanderAngle: heading,
       targetId: null,
       alive: true,
-      age: 0,
+      age: isOffspring ? 0 : maturityAge,
       stridePhase: rng.range(0, Math.PI * 2),
       playerControlled: false,
       homeBiome,
@@ -165,11 +137,22 @@ export class OrganismFactory {
       biteCooldown: 0,
       grazingProgress: 0,
       grazingPlantId: null,
-      packId: packInfo?.packId ?? 1,
+      packId: type === 'carnivore' ? (packInfo?.packId ?? 1) : 0,
       territoryX: packInfo?.territoryX ?? pos.x,
       territoryZ: packInfo?.territoryZ ?? pos.z,
-      escapeStyle: 'gallop_boost',
-      escapeDirSign: 1,
+      escapeStyle: type === 'herbivore' ? genome.escapeStyle : 'gallop_boost',
+      escapeDirSign: rng.next() < 0.5 ? 1 : -1,
+      speciesKind: genome.speciesKind,
+      speciesName: speciesProfile.name,
+      genome,
+      generation: offspring?.generation ?? 1,
+      parentIds: offspring?.parentIds ?? null,
+      offspringCount: 0,
+      reproCooldown: isOffspring ? maturityAge : rng.range(4, 12),
+      reproThresholdRatio: pheno.reproThresholdRatio,
+      maturityAge,
+      growthScale: isOffspring ? 0.58 : 1.0,
+      fitness: 0,
     };
   }
 

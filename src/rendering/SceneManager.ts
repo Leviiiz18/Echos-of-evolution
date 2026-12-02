@@ -44,6 +44,7 @@ export class SceneManager {
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
   private pointerDownPos = { x: 0, y: 0 };
+  private hoverAccum = 0;
   private readonly keysPressed = new Set<string>();
 
   private rafId: number | null = null;
@@ -125,6 +126,7 @@ export class SceneManager {
     window.addEventListener('blur', this.handleWindowBlur);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove);
 
     this.lastTimestamp = performance.now();
     this.loop(this.lastTimestamp);
@@ -276,7 +278,9 @@ export class SceneManager {
     this.organismRenderer.sync(
       this.engine.herbivores,
       this.engine.carnivores,
-      this.camera.quaternion
+      this.camera.quaternion,
+      possessed,
+      this.engine.getHoveredCreatureId()
     );
 
     const ping = this.engine.activePing;
@@ -393,6 +397,31 @@ export class SceneManager {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
   };
 
+  private handlePointerMove = (e: PointerEvent): void => {
+    const now = performance.now();
+    if (now - this.hoverAccum < 90) return;
+    this.hoverAccum = now;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+
+    const hits = this.raycaster.intersectObjects(
+      this.organismRenderer.group.children,
+      true
+    );
+    const hitId =
+      hits.length > 0 && typeof hits[0].object.userData.creatureId === 'number'
+        ? (hits[0].object.userData.creatureId as number)
+        : null;
+
+    if (hitId !== this.engine.getHoveredCreatureId()) {
+      this.engine.setHoveredCreature(hitId);
+      this.onStatsUpdate?.();
+    }
+  };
+
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.button !== 0) return;
     const dx = e.clientX - this.pointerDownPos.x;
@@ -438,6 +467,7 @@ export class SceneManager {
     window.removeEventListener('blur', this.handleWindowBlur);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove);
 
     this.pingMesh.geometry.dispose();
     (this.pingMesh.material as THREE.Material).dispose();

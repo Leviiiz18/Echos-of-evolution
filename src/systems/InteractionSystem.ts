@@ -315,10 +315,9 @@ export class InteractionSystem {
       }
     }
 
-    // Brief territorial snap if a rival wolf trespasses right onto us
+    // Remove non-lethal cap on territorial snap; rival carnivore encounters can escalate into full hunts
     if (nearestRival && nearestRivalDistSq <= 2.6 * 2.6 && carnivore.biteCooldown <= 0) {
-      nearestRival.health = Math.max(25, nearestRival.health - 16);
-      carnivore.biteCooldown = 2.8;
+      this.bitePrey(carnivore, nearestRival, counters, this.nearbyPackmates);
     }
 
     // Satiated predator rests/patrols calmly within its own territory
@@ -328,19 +327,13 @@ export class InteractionSystem {
       carnivore.state = 'rest';
       carnivore.targetId = null;
       carnivore.wanderAngle += rng.range(-0.7, 0.7) * dt;
-      if (nearestRival && nearestRivalDistSq < 26 * 26) {
-        carnivore.wanderAngle = Math.atan2(
-          carnivore.x - nearestRival.x,
-          carnivore.z - nearestRival.z
-        );
-      }
       return {
         desiredHeading: carnivore.wanderAngle,
         targetSpeed: carnivore.maxSpeed * 0.22,
       };
     }
 
-    // Find nearest prey directly in vision OR join a SAME-PACK mate's active hunt
+    // Find nearest herbivore prey directly in vision OR join a SAME-PACK mate's active hunt
     const directPrey = herbivoreGrid.findNearest(
       carnivore.x,
       carnivore.z,
@@ -351,6 +344,32 @@ export class InteractionSystem {
     let chosenPrey: CreatureEntity | null = directPrey ? directPrey.item : null;
     let chosenDistSq = directPrey ? directPrey.distanceSq : Infinity;
 
+    // Also allow hunting rival / other-species carnivores when hungry, injured rival is near, or no herbivore is closer
+    const rivalPrey = carnivoreGrid.findNearest(
+      carnivore.x,
+      carnivore.z,
+      carnivore.visionRange * 0.9,
+      (other) =>
+        other.alive &&
+        other.id !== carnivore.id &&
+        (other.speciesKind !== carnivore.speciesKind ||
+          other.packId !== carnivore.packId)
+    );
+    if (rivalPrey) {
+      const rivalThreatOrHungry =
+        carnivore.hunger >= 36 ||
+        carnivore.energy < carnivore.maxEnergy * 0.7 ||
+        rivalPrey.item.health < rivalPrey.item.maxHealth * 0.85 ||
+        !chosenPrey;
+      if (
+        rivalThreatOrHungry &&
+        (!chosenPrey || rivalPrey.distanceSq < chosenDistSq * 0.75)
+      ) {
+        chosenPrey = rivalPrey.item;
+        chosenDistSq = rivalPrey.distanceSq;
+      }
+    }
+
     if (!isSolitaryHabitat) {
       for (let i = 0; i < this.nearbyPackmates.length; i++) {
         const mate = this.nearbyPackmates[i];
@@ -358,12 +377,23 @@ export class InteractionSystem {
         if (mate.packId !== carnivore.packId) continue;
         if (mate.state !== 'hunt' || mate.targetId === null) continue;
         const sharedId = mate.targetId;
-        const match = herbivoreGrid.findNearest(
-          carnivore.x,
-          carnivore.z,
-          48,
-          (h) => h.alive && h.id === sharedId
-        );
+        const match =
+          herbivoreGrid.findNearest(
+            carnivore.x,
+            carnivore.z,
+            48,
+            (h) => h.alive && h.id === sharedId
+          ) ??
+          carnivoreGrid.findNearest(
+            carnivore.x,
+            carnivore.z,
+            42,
+            (other) =>
+              other.alive &&
+              other.id === sharedId &&
+              other.id !== carnivore.id &&
+              other.packId !== carnivore.packId
+          );
         if (match && (!chosenPrey || match.distanceSq < chosenDistSq * 1.45)) {
           chosenPrey = match.item;
           chosenDistSq = match.distanceSq;
@@ -541,6 +571,7 @@ export class InteractionSystem {
     player: CreatureEntity,
     plantGrid: SpatialGrid<PlantEntity>,
     herbivoreGrid: SpatialGrid<CreatureEntity>,
+    carnivoreGrid: SpatialGrid<CreatureEntity>,
     dt: number,
     counters: InteractionCounters
   ): void {
@@ -572,12 +603,25 @@ export class InteractionSystem {
       }
     } else {
       if (player.biteCooldown > 0) return;
-      const preyHit = herbivoreGrid.findNearest(
+      const herbHit = herbivoreGrid.findNearest(
         player.x,
         player.z,
         reach,
         (h) => h.alive && h.id !== player.id
       );
+      const carnHit = carnivoreGrid.findNearest(
+        player.x,
+        player.z,
+        reach,
+        (c) => c.alive && c.id !== player.id
+      );
+      const preyHit =
+        herbHit && carnHit
+          ? herbHit.distanceSq <= carnHit.distanceSq
+            ? herbHit
+            : carnHit
+          : herbHit ?? carnHit;
+
       if (preyHit) {
         const killed = this.bitePrey(player, preyHit.item, counters);
         if (killed) {

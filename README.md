@@ -3,21 +3,16 @@
 A browser-based 3D artificial-life ecosystem simulation built with **Three.js**, **React**, **TypeScript**, and **Vite**.
 
 ## Current Phase
-**Phase 1 — Project Foundation and Living Ecosystem**
+**Phase 2 — Genetic System and Reproduction**
 
-### Implemented Features (Phase 1)
-- Endless procedural open-world terrain (`TerrainGenerator`, `TerrainMesh`) streaming a `9x9` grid of `64x64` chunks (`576x576` visible units around the camera) with seamless analytical normals and elevation/slope coloring.
-- Deterministic chunk-streamed `InstancedMesh` props (trees, rocks, and grass tufts everywhere you pan) plus 420 regenerating edible plant organisms across a `420`-unit diameter ecosystem valley.
-- Camera-following directional sun shadows, hemisphere ambient lighting, exponential horizon fog, and an optional lightweight Day/Night cycle.
-- Unclamped open-world `OrbitControls` camera (orbit, pan infinitely, zoom, terrain-following elevation, camera reset).
-- Three initial organism types:
-  - **Plants:** Nutritional food nodes that deplete when grazed and regrow over time.
-  - **Herbivores:** Wander, detect and flee nearby predators, seek and graze plants, and manage hunger/energy.
-  - **Carnivores:** Patrol, hunt nearby herbivores when hungry, rest when satiated, and manage hunger/energy.
-- **Hybrid Playable Modes (Phase 1 Interactive Layer):**
-  - **3rd-Person Creature Possession:** Click **Play Random Creature** to be randomly assigned a living Herbivore or Carnivore, control it with `WASD`/Arrow keys + `Shift` sprint, graze plants or hunt prey, and survive with a smooth 3rd-person follow camera (`Esc` to exit).
-  - **Ecosystem Keeper Tools:** Use regenerating **Bio-Energy** (`[2]` Plant Bush, `[3]` +Herbivore, `[4]` +Carnivore, `[5]` Lure Ping) by clicking anywhere on the 3D terrain, and track your **Ecosystem Balance** survival timer.
-- Live HUD telemetry and Start / Pause / Resume / Reset / New Seed / Speed (`1x`, `2x`, `4x`) / Day-Night controls.
+### Implemented Features (Phases 1 & 2)
+- Endless procedural open-world terrain (`TerrainGenerator`, `BiomeSystem`, `TerrainMesh`) streaming a `9x9` grid of `64x64` chunks (`576x576` visible units) with IRL biomes, seamless analytical normals, and automatic per-session random seeds.
+- Atmospheric sky dome with solar aureole, sun/moon discs, wind-drifting 3D clouds (`SkyRenderer`), soaring/flapping bird flocks (`BirdFlockRenderer`), dynamic biome weather (`WeatherSystem`, `WeatherRenderer`), and GPU wind sway on grass, trees, and plants (`WindShader`).
+- Three organism types (Plants, Herbivores, Carnivores) with pack hunting, escape tactics, combat-only 3D health bars, and pre-game **Play as Observer** (`WASD` camera + Keeper `Tools`) vs. **Play as Animal** (random creature assignment, `WASD` + `Shift` + `Space`) modes.
+- **Biological Genetics & Reproduction (`Genome`, `ReproductionSystem`):**
+  - Heritable DNA traits (`speedGene`, `sizeGene`, `visionGene`, `efficiencyGene`, `reproDriveGene`, `coatHueShift`, `escapeStyle`) with metabolic trade-offs.
+  - Sexual mate-seeking, crossover, bounded random mutations, and energy-gated offspring spawning.
+  - Juvenile-to-adult 3D growth (`0.58x -> 1.0x`), visible coat shade variation, generation tracking, reproductive fitness, and a compact **DNA** stats readout.
 
 ## Setup & Execution
 

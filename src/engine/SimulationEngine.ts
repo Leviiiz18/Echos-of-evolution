@@ -1,14 +1,19 @@
 import { OrganismFactory } from '../entities/OrganismFactory';
+import { SPECIES_PROFILES } from '../entities/SpeciesCatalog';
 import { InteractionSystem } from '../systems/InteractionSystem';
 import { MetabolismSystem } from '../systems/MetabolismSystem';
 import { MovementSystem } from '../systems/MovementSystem';
+import { ReproductionSystem } from '../systems/ReproductionSystem';
 import type {
   CreatureEntity,
   PlantEntity,
   TreeObstacle,
 } from '../types/organism';
 import type {
+  GeneticsSummary,
+  HoveredAnimalInfo,
   KeeperTool,
+  NearbyAnimalInfo,
   PingBeacon,
   PlayerInput,
   PossessedSnapshot,
@@ -81,6 +86,7 @@ export class SimulationEngine {
   private readonly interactionSystem = new InteractionSystem();
   private readonly movementSystem = new MovementSystem();
   private readonly metabolismSystem = new MetabolismSystem();
+  private readonly reproductionSystem = new ReproductionSystem();
 
   private plantGrid!: SpatialGrid<PlantEntity>;
   private herbivoreGrid!: SpatialGrid<CreatureEntity>;
@@ -106,6 +112,7 @@ export class SimulationEngine {
   private bioEnergy = MAX_BIO_ENERGY;
   private activeTool: KeeperTool = 'observe';
   private possessedId: number | null = null;
+  private hoveredCreatureId: number | null = null;
   private playerScore = 0;
   private playerInput: PlayerInput = {
     forward: 0,
@@ -116,6 +123,9 @@ export class SimulationEngine {
   private ecosystemAliveSeconds = 0;
   private ecosystemExtinct = false;
   private nextPackId = 1;
+  private totalBirths = 0;
+  private totalMutations = 0;
+  private maxGenerationObserved = 1;
 
   constructor(config: Partial<SimConfig> = {}) {
     this.config = {
@@ -185,6 +195,14 @@ export class SimulationEngine {
   getPossessedEntity(): CreatureEntity | null {
     if (this.possessedId === null) return null;
     return this.findCreatureById(this.possessedId);
+  }
+
+  setHoveredCreature(id: number | null): void {
+    this.hoveredCreatureId = id;
+  }
+
+  getHoveredCreatureId(): number | null {
+    return this.hoveredCreatureId;
   }
 
   /**
@@ -373,20 +391,128 @@ export class SimulationEngine {
 
   getStats(fps: number): SimStats {
     let aliveHerbivores = 0;
+    let herbGenSum = 0;
+    let herbSpeedSum = 0;
+    let herbSizeSum = 0;
+    let herbVisionSum = 0;
+
     for (let i = 0; i < this.herbivores.length; i++) {
-      if (this.herbivores[i].alive) aliveHerbivores++;
+      const h = this.herbivores[i];
+      if (!h.alive) continue;
+      aliveHerbivores++;
+      herbGenSum += h.generation;
+      herbSpeedSum += h.maxSpeed;
+      herbSizeSum += h.genome.sizeGene;
+      herbVisionSum += h.visionRange;
+      if (h.generation > this.maxGenerationObserved) {
+        this.maxGenerationObserved = h.generation;
+      }
     }
 
     let aliveCarnivores = 0;
+    let carnGenSum = 0;
+    let carnSpeedSum = 0;
+    let carnSizeSum = 0;
+    let carnVisionSum = 0;
+
     for (let i = 0; i < this.carnivores.length; i++) {
-      if (this.carnivores[i].alive) aliveCarnivores++;
+      const c = this.carnivores[i];
+      if (!c.alive) continue;
+      aliveCarnivores++;
+      carnGenSum += c.generation;
+      carnSpeedSum += c.maxSpeed;
+      carnSizeSum += c.genome.sizeGene;
+      carnVisionSum += c.visionRange;
+      if (c.generation > this.maxGenerationObserved) {
+        this.maxGenerationObserved = c.generation;
+      }
     }
 
+    const totalAlive = aliveHerbivores + aliveCarnivores;
+    const genetics: GeneticsSummary = {
+      totalBirths: this.totalBirths,
+      totalMutations: this.totalMutations,
+      maxGeneration: this.maxGenerationObserved,
+      avgGeneration:
+        totalAlive > 0 ? (herbGenSum + carnGenSum) / totalAlive : 1,
+      avgHerbivoreSpeed:
+        aliveHerbivores > 0 ? herbSpeedSum / aliveHerbivores : 0,
+      avgHerbivoreSize:
+        aliveHerbivores > 0 ? herbSizeSum / aliveHerbivores : 0,
+      avgHerbivoreVision:
+        aliveHerbivores > 0 ? herbVisionSum / aliveHerbivores : 0,
+      avgCarnivoreSpeed:
+        aliveCarnivores > 0 ? carnSpeedSum / aliveCarnivores : 0,
+      avgCarnivoreSize:
+        aliveCarnivores > 0 ? carnSizeSum / aliveCarnivores : 0,
+      avgCarnivoreVision:
+        aliveCarnivores > 0 ? carnVisionSum / aliveCarnivores : 0,
+    };
+
     const possessedEntity = this.getPossessedEntity();
+    let nearbyAnimal: NearbyAnimalInfo | null = null;
+    if (possessedEntity && possessedEntity.alive) {
+      let bestDistSq = 28 * 28;
+      let nearest: CreatureEntity | null = null;
+      for (let i = 0; i < this.herbivores.length; i++) {
+        const h = this.herbivores[i];
+        if (!h.alive || h.id === possessedEntity.id) continue;
+        const dSq =
+          (h.x - possessedEntity.x) ** 2 + (h.z - possessedEntity.z) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = h;
+        }
+      }
+      for (let i = 0; i < this.carnivores.length; i++) {
+        const c = this.carnivores[i];
+        if (!c.alive || c.id === possessedEntity.id) continue;
+        const dSq =
+          (c.x - possessedEntity.x) ** 2 + (c.z - possessedEntity.z) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = c;
+        }
+      }
+      if (nearest) {
+        nearbyAnimal = {
+          id: nearest.id,
+          name: nearest.speciesName,
+          type: nearest.type,
+          generation: nearest.generation,
+          distance: Math.round(Math.sqrt(bestDistSq)),
+          badgeColor: SPECIES_PROFILES[nearest.speciesKind].badgeColor,
+        };
+      }
+    }
+
+    const hoveredEntity =
+      this.hoveredCreatureId !== null
+        ? this.findCreatureById(this.hoveredCreatureId)
+        : null;
+    const hoveredAnimal: HoveredAnimalInfo | null =
+      hoveredEntity && hoveredEntity.alive
+        ? {
+            id: hoveredEntity.id,
+            name: hoveredEntity.speciesName,
+            type: hoveredEntity.type,
+            generation: hoveredEntity.generation,
+            health: hoveredEntity.health,
+            maxHealth: hoveredEntity.maxHealth,
+            badgeColor: SPECIES_PROFILES[hoveredEntity.speciesKind].badgeColor,
+          }
+        : null;
+
     const possessed: PossessedSnapshot | null = possessedEntity
       ? {
           id: possessedEntity.id,
           type: possessedEntity.type,
+          speciesName: possessedEntity.speciesName,
+          badgeColor:
+            SPECIES_PROFILES[possessedEntity.speciesKind].badgeColor,
+          generation: possessedEntity.generation,
+          offspringCount: possessedEntity.offspringCount,
+          nearbyAnimal,
           energy: possessedEntity.energy,
           maxEnergy: possessedEntity.maxEnergy,
           health: possessedEntity.health,
@@ -435,8 +561,10 @@ export class SimulationEngine {
       maxBioEnergy: MAX_BIO_ENERGY,
       activeTool: this.activeTool,
       possessed,
+      hoveredAnimal,
       ecosystemAliveSeconds: this.ecosystemAliveSeconds,
       ecosystemExtinct: this.ecosystemExtinct,
+      genetics,
     };
   }
 
@@ -511,6 +639,9 @@ export class SimulationEngine {
     this.playerInput = { forward: 0, turn: 0, sprint: false, dash: false };
     this.ecosystemAliveSeconds = 0;
     this.ecosystemExtinct = false;
+    this.totalBirths = 0;
+    this.totalMutations = 0;
+    this.maxGenerationObserved = 1;
     this.worldVersion += 1;
   }
 
@@ -582,11 +713,12 @@ export class SimulationEngine {
           h,
           this.plantGrid,
           this.herbivoreGrid,
+          this.carnivoreGrid,
           dt,
           counters
         );
       } else {
-        const intent = this.interactionSystem.evaluateHerbivore(
+        let intent = this.interactionSystem.evaluateHerbivore(
           h,
           this.plantGrid,
           this.carnivoreGrid,
@@ -595,6 +727,13 @@ export class SimulationEngine {
           dt,
           counters
         );
+        if (h.state === 'wander') {
+          const mateIntent = this.reproductionSystem.findMateIntent(
+            h,
+            this.herbivoreGrid
+          );
+          if (mateIntent) intent = mateIntent;
+        }
         this.movementSystem.stepCreature(
           h,
           intent,
@@ -622,11 +761,12 @@ export class SimulationEngine {
           c,
           this.plantGrid,
           this.herbivoreGrid,
+          this.carnivoreGrid,
           dt,
           counters
         );
       } else {
-        const intent = this.interactionSystem.evaluateCarnivore(
+        let intent = this.interactionSystem.evaluateCarnivore(
           c,
           this.herbivoreGrid,
           this.carnivoreGrid,
@@ -634,6 +774,13 @@ export class SimulationEngine {
           dt,
           counters
         );
+        if (c.state === 'wander') {
+          const mateIntent = this.reproductionSystem.findMateIntent(
+            c,
+            this.carnivoreGrid
+          );
+          if (mateIntent) intent = mateIntent;
+        }
         this.movementSystem.stepCreature(
           c,
           intent,
@@ -652,6 +799,37 @@ export class SimulationEngine {
     // 3. Metabolism & starvation
     this.starvedCount += this.metabolismSystem.step(this.herbivores, dt);
     this.starvedCount += this.metabolismSystem.step(this.carnivores, dt);
+
+    // 3b. Biological Reproduction (crossover + bounded mutation)
+    const herbRepro = this.reproductionSystem.stepSpeciesReproduction(
+      'herbivore',
+      this.herbivores,
+      this.herbivoreGrid,
+      this.terrain,
+      this.factory,
+      this.rng
+    );
+    const carnRepro = this.reproductionSystem.stepSpeciesReproduction(
+      'carnivore',
+      this.carnivores,
+      this.carnivoreGrid,
+      this.terrain,
+      this.factory,
+      this.rng
+    );
+    this.totalBirths += herbRepro.births + carnRepro.births;
+    this.totalMutations += herbRepro.mutations + carnRepro.mutations;
+
+    if (this.herbivores.length - aliveHerbivores > 45) {
+      this.herbivores = this.herbivores.filter(
+        (h) => h.alive || h.id === this.possessedId
+      );
+    }
+    if (this.carnivores.length - aliveCarnivores > 20) {
+      this.carnivores = this.carnivores.filter(
+        (c) => c.alive || c.id === this.possessedId
+      );
+    }
 
     // 4. Ecosystem balance timer
     if (aliveHerbivores > 0 && aliveCarnivores > 0) {

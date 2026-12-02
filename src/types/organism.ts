@@ -1,3 +1,5 @@
+import type { SpeciesKind } from '../entities/SpeciesCatalog';
+import type { Genome } from '../genetics/Genome';
 import type { BiomeId } from './world';
 
 export type OrganismType = 'plant' | 'herbivore' | 'carnivore';
@@ -16,6 +18,7 @@ export type BehaviorState =
   | 'graze'
   | 'flee'
   | 'hunt'
+  | 'mate'
   | 'rest';
 
 export interface SpatialItem {
@@ -77,6 +80,18 @@ export interface CreatureEntity extends SpatialItem {
   territoryZ: number;
   escapeStyle: EscapeStyle;
   escapeDirSign: number;
+  // Phase 2: Genetics & Reproduction
+  speciesKind: SpeciesKind;
+  speciesName: string;
+  genome: Genome;
+  generation: number;
+  parentIds: [number, number] | null;
+  offspringCount: number;
+  reproCooldown: number;
+  reproThresholdRatio: number;
+  maturityAge: number;
+  growthScale: number;
+  fitness: number;
 }
 
 export interface TreeObstacle extends SpatialItem {

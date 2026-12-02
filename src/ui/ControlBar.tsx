@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { KEEPER_TOOL_COSTS } from '../engine/SimulationEngine';
-import type { KeeperTool, SimSpeed, SimStatus } from '../types/simulation';
+import type {
+  GeneticsSummary,
+  KeeperTool,
+  SimSpeed,
+  SimStatus,
+} from '../types/simulation';
 
 interface ControlBarProps {
   status: SimStatus;
@@ -10,6 +15,7 @@ interface ControlBarProps {
   maxBioEnergy: number;
   activeTool: KeeperTool;
   isPossessing: boolean;
+  genetics: GeneticsSummary;
   onSelectTool: (tool: KeeperTool) => void;
   onToggleRun: () => void;
   onResetWorld: () => void;
@@ -36,6 +42,7 @@ export function ControlBar({
   maxBioEnergy,
   activeTool,
   isPossessing,
+  genetics,
   onSelectTool,
   onToggleRun,
   onResetWorld,
@@ -44,6 +51,7 @@ export function ControlBar({
   onResetCamera,
 }: ControlBarProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [dnaOpen, setDnaOpen] = useState(false);
 
   const primaryLabel =
     status === 'running' ? 'Pause' : status === 'paused' ? 'Resume' : 'Start';
@@ -53,6 +61,34 @@ export function ControlBar({
 
   return (
     <div className="hud-bottom">
+      {dnaOpen && (
+        <div className="keeper-dock" style={{ fontSize: '11px', color: '#d0d7de' }}>
+          <span>
+            Gen Max/Avg:{' '}
+            <strong>
+              {genetics.maxGeneration} / {genetics.avgGeneration.toFixed(1)}
+            </strong>
+          </span>
+          <span className="dock-sep" />
+          <span>
+            Births: <strong>{genetics.totalBirths}</strong> · Mutations:{' '}
+            <strong>{genetics.totalMutations}</strong>
+          </span>
+          <span className="dock-sep" />
+          <span>
+            Herb Avg: <strong>{genetics.avgHerbivoreSpeed.toFixed(1)}</strong> spd ·{' '}
+            <strong>{genetics.avgHerbivoreSize.toFixed(2)}x</strong> size ·{' '}
+            <strong>{genetics.avgHerbivoreVision.toFixed(0)}</strong> vis
+          </span>
+          <span className="dock-sep" />
+          <span>
+            Carn Avg: <strong>{genetics.avgCarnivoreSpeed.toFixed(1)}</strong> spd ·{' '}
+            <strong>{genetics.avgCarnivoreSize.toFixed(2)}x</strong> size ·{' '}
+            <strong>{genetics.avgCarnivoreVision.toFixed(0)}</strong> vis
+          </span>
+        </div>
+      )}
+
       {toolsOpen && !isPossessing && (
         <div className="keeper-dock">
           <div className="bio-meter">
@@ -142,17 +178,24 @@ export function ControlBar({
           ))}
         </div>
 
+        <div className="dock-sep" />
+
+        <button
+          type="button"
+          className={`btn ${dnaOpen ? 'btn-active' : ''}`}
+          onClick={() => setDnaOpen((prev) => !prev)}
+        >
+          DNA
+        </button>
+
         {!isPossessing && (
-          <>
-            <div className="dock-sep" />
-            <button
-              type="button"
-              className={`btn ${toolsOpen ? 'btn-active' : ''}`}
-              onClick={() => setToolsOpen((prev) => !prev)}
-            >
-              Tools
-            </button>
-          </>
+          <button
+            type="button"
+            className={`btn ${toolsOpen ? 'btn-active' : ''}`}
+            onClick={() => setToolsOpen((prev) => !prev)}
+          >
+            Tools
+          </button>
         )}
       </div>
     </div>

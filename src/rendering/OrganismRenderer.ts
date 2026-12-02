@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import {
+  SPECIES_PROFILES,
+  type SpeciesKind,
+} from '../entities/SpeciesCatalog';
 import type { CreatureEntity } from '../types/organism';
-import type { BiomeId } from '../types/world';
-import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
 
 interface CreatureRig {
   root: THREE.Group;
@@ -9,6 +11,7 @@ interface CreatureRig {
   legs: THREE.Mesh[];
   healthBar: THREE.Group;
   healthFill: THREE.Mesh;
+  nameSprite: THREE.Sprite;
 }
 
 /**
@@ -23,10 +26,15 @@ export class OrganismRenderer {
   // Shared geometries & materials across all creatures
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
   private readonly sharedMaterials: THREE.Material[] = [];
-  private readonly biomeMaterials = new Map<
+  private readonly speciesMaterials = new Map<
     string,
     { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial }
   >();
+  private readonly nameLabelMaterials = new Map<
+    SpeciesKind,
+    THREE.SpriteMaterial
+  >();
+  private readonly nameLabelTextures: THREE.CanvasTexture[] = [];
 
   private readonly herbBodyGeom: THREE.BufferGeometry;
   private readonly herbHeadGeom: THREE.BufferGeometry;
@@ -165,7 +173,9 @@ export class OrganismRenderer {
   sync(
     herbivores: CreatureEntity[],
     carnivores: CreatureEntity[],
-    cameraQuaternion?: THREE.Quaternion
+    cameraQuaternion?: THREE.Quaternion,
+    possessedCreature?: CreatureEntity | null,
+    hoveredCreatureId: number | null = null
   ): void {
     this.playerRing.visible = false;
     this.activePreyIds.clear();
@@ -177,14 +187,31 @@ export class OrganismRenderer {
       }
     }
 
-    this.syncList(herbivores, herbivores, cameraQuaternion);
-    this.syncList(carnivores, herbivores, cameraQuaternion);
+    this.syncList(
+      herbivores,
+      herbivores,
+      carnivores,
+      cameraQuaternion,
+      possessedCreature,
+      hoveredCreatureId
+    );
+    this.syncList(
+      carnivores,
+      herbivores,
+      carnivores,
+      cameraQuaternion,
+      possessedCreature,
+      hoveredCreatureId
+    );
   }
 
   private syncList(
     creatures: CreatureEntity[],
     herbivores: CreatureEntity[],
-    cameraQuaternion?: THREE.Quaternion
+    carnivores: CreatureEntity[],
+    cameraQuaternion?: THREE.Quaternion,
+    possessedCreature?: CreatureEntity | null,
+    hoveredCreatureId: number | null = null
   ): void {
     for (let i = 0; i < creatures.length; i++) {
       const c = creatures[i];
@@ -201,8 +228,8 @@ export class OrganismRenderer {
       if (!rig) {
         rig =
           c.type === 'herbivore'
-            ? this.createHerbivoreRig(c.homeBiome)
-            : this.createCarnivoreRig(c.homeBiome);
+            ? this.createHerbivoreRig(c.speciesKind, c.genome.coatHueShift)
+            : this.createCarnivoreRig(c.speciesKind, c.genome.coatHueShift);
         rig.root.traverse((obj) => {
           obj.userData.creatureId = c.id;
         });
@@ -217,6 +244,7 @@ export class OrganismRenderer {
 
       rig.root.position.set(c.x, c.y, c.z);
       rig.root.rotation.y = c.heading;
+      rig.root.scale.setScalar(c.genome.sizeGene * c.growthScale);
 
       // Stride, hunter pounce jump, and herbivore swift dash animations
       const speedNorm = c.maxSpeed > 0 ? Math.min(1.6, c.speed / c.maxSpeed) : 0;
@@ -271,15 +299,34 @@ export class OrganismRenderer {
       let showHealth = false;
       if (c.type === 'carnivore') {
         if (!c.playerControlled) {
-          showHealth = c.state === 'hunt';
+          showHealth =
+            c.state === 'hunt' ||
+            this.activePreyIds.has(c.id) ||
+            c.injuredTimer > 0;
         } else {
-          showHealth = c.biteCooldown > 0 || c.dashTimer > 0 || c.injuredTimer > 0;
+          showHealth =
+            c.biteCooldown > 0 ||
+            c.dashTimer > 0 ||
+            c.injuredTimer > 0 ||
+            this.activePreyIds.has(c.id);
           if (!showHealth) {
             for (let j = 0; j < herbivores.length; j++) {
               const h = herbivores[j];
               if (!h.alive) continue;
               const dx = h.x - c.x;
               const dz = h.z - c.z;
+              if (dx * dx + dz * dz < 26 * 26) {
+                showHealth = true;
+                break;
+              }
+            }
+          }
+          if (!showHealth) {
+            for (let j = 0; j < carnivores.length; j++) {
+              const other = carnivores[j];
+              if (!other.alive || other.id === c.id) continue;
+              const dx = other.x - c.x;
+              const dz = other.z - c.z;
               if (dx * dx + dz * dz < 26 * 26) {
                 showHealth = true;
                 break;
@@ -313,7 +360,84 @@ export class OrganismRenderer {
           rig.healthBar.quaternion.copy(this.invQuat).multiply(cameraQuaternion);
         }
       }
+
+      // Show floating animal name when encountered nearby, hovered, or in combat
+      let showName = hoveredCreatureId === c.id || showHealth;
+      if (
+        !showName &&
+        possessedCreature &&
+        possessedCreature.alive &&
+        c.id !== possessedCreature.id
+      ) {
+        const dx = c.x - possessedCreature.x;
+        const dz = c.z - possessedCreature.z;
+        if (dx * dx + dz * dz <= 28 * 28) {
+          showName = true;
+        }
+      }
+      rig.nameSprite.visible = showName;
     }
+  }
+
+  private getNameLabelMaterial(speciesKind: SpeciesKind): THREE.SpriteMaterial {
+    const existing = this.nameLabelMaterials.get(speciesKind);
+    if (existing) return existing;
+
+    const profile = SPECIES_PROFILES[speciesKind];
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 56;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Pill background
+      const padX = 12;
+      const w = canvas.width - padX * 2;
+      const h = 40;
+      const y = 8;
+      ctx.fillStyle = 'rgba(10, 16, 24, 0.84)';
+      ctx.strokeStyle = profile.badgeColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(padX, y, w, h, 20);
+      ctx.fill();
+      ctx.stroke();
+
+      // Colored species dot
+      ctx.fillStyle = profile.badgeColor;
+      ctx.beginPath();
+      ctx.arc(padX + 20, y + h * 0.5, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Species Name
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 20px Inter, Segoe UI, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(profile.name, padX + 34, y + h * 0.5 + 1);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    this.nameLabelTextures.push(texture);
+
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+    });
+    this.nameLabelMaterials.set(speciesKind, mat);
+    this.sharedMaterials.push(mat);
+    return mat;
+  }
+
+  private createNameSprite(speciesKind: SpeciesKind): THREE.Sprite {
+    const sprite = new THREE.Sprite(this.getNameLabelMaterial(speciesKind));
+    sprite.position.set(0, 2.34, 0);
+    sprite.scale.set(2.55, 0.56, 1);
+    sprite.visible = false;
+    sprite.raycast = () => {};
+    return sprite;
   }
 
   private createHealthBar(): { healthBar: THREE.Group; healthFill: THREE.Mesh } {
@@ -329,37 +453,43 @@ export class OrganismRenderer {
     return { healthBar, healthFill };
   }
 
-  private getHabitatMaterials(
-    type: 'herbivore' | 'carnivore',
-    biome: BiomeId
+  private getSpeciesMaterials(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
   ): { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial } {
-    const key = `${type}:${biome}`;
-    const existing = this.biomeMaterials.get(key);
+    const hueBucket = Math.max(-3, Math.min(3, Math.round(coatHueShift * 20)));
+    const key = `${speciesKind}:${hueBucket}`;
+    const existing = this.speciesMaterials.get(key);
     if (existing) return existing;
 
-    const def = BIOME_DEFINITIONS[biome];
+    const profile = SPECIES_PROFILES[speciesKind];
+    const bodyColor = new THREE.Color(profile.bodyColor);
+    bodyColor.offsetHSL(hueBucket * 0.012, 0, hueBucket * 0.015);
+
+    const accentColor = new THREE.Color(profile.accentColor);
+    accentColor.offsetHSL(hueBucket * 0.008, 0, hueBucket * 0.01);
+
     const body = new THREE.MeshStandardMaterial({
-      color:
-        type === 'herbivore' ? def.herbivoreCoatColor : def.carnivoreCoatColor,
-      roughness: type === 'herbivore' ? 0.78 : 0.7,
+      color: bodyColor,
+      roughness: profile.trophic === 'herbivore' ? 0.78 : 0.7,
     });
     const accent = new THREE.MeshStandardMaterial({
-      color:
-        type === 'herbivore'
-          ? def.herbivoreAccentColor
-          : def.carnivoreAccentColor,
-      roughness: type === 'herbivore' ? 0.8 : 0.75,
+      color: accentColor,
+      roughness: profile.trophic === 'herbivore' ? 0.8 : 0.75,
     });
     this.sharedMaterials.push(body, accent);
     const pair = { body, accent };
-    this.biomeMaterials.set(key, pair);
+    this.speciesMaterials.set(key, pair);
     return pair;
   }
 
-  private createHerbivoreRig(biome: BiomeId): CreatureRig {
-    const { body: bodyMat, accent: accentMat } = this.getHabitatMaterials(
-      'herbivore',
-      biome
+  private createHerbivoreRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
     );
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
@@ -407,15 +537,19 @@ export class OrganismRenderer {
     }
 
     const { healthBar, healthFill } = this.createHealthBar();
-    root.add(healthBar);
+    const nameSprite = this.createNameSprite(speciesKind);
+    root.add(healthBar, nameSprite);
 
-    return { root, bodyGroup, legs, healthBar, healthFill };
+    return { root, bodyGroup, legs, healthBar, healthFill, nameSprite };
   }
 
-  private createCarnivoreRig(biome: BiomeId): CreatureRig {
-    const { body: bodyMat, accent: accentMat } = this.getHabitatMaterials(
-      'carnivore',
-      biome
+  private createCarnivoreRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
     );
     const root = new THREE.Group();
     const bodyGroup = new THREE.Group();
@@ -472,14 +606,17 @@ export class OrganismRenderer {
     }
 
     const { healthBar, healthFill } = this.createHealthBar();
-    root.add(healthBar);
+    const nameSprite = this.createNameSprite(speciesKind);
+    root.add(healthBar, nameSprite);
 
-    return { root, bodyGroup, legs, healthBar, healthFill };
+    return { root, bodyGroup, legs, healthBar, healthFill, nameSprite };
   }
 
   dispose(): void {
     this.clearRigs();
-    this.biomeMaterials.clear();
+    this.speciesMaterials.clear();
+    this.nameLabelMaterials.clear();
+    for (const t of this.nameLabelTextures) t.dispose();
     for (const g of this.sharedGeometries) g.dispose();
     for (const m of this.sharedMaterials) m.dispose();
   }

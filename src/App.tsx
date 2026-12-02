@@ -163,6 +163,7 @@ export function App() {
             maxBioEnergy={stats.maxBioEnergy}
             activeTool={stats.activeTool}
             isPossessing={Boolean(stats.possessed)}
+            genetics={stats.genetics}
             onSelectTool={handleSelectTool}
             onToggleRun={handleToggleRun}
             onResetWorld={handleResetWorld}

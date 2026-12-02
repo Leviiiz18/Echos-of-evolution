@@ -27,9 +27,46 @@ export interface PingBeacon {
   duration: number;
 }
 
+export interface GeneticsSummary {
+  totalBirths: number;
+  totalMutations: number;
+  maxGeneration: number;
+  avgGeneration: number;
+  avgHerbivoreSpeed: number;
+  avgHerbivoreSize: number;
+  avgHerbivoreVision: number;
+  avgCarnivoreSpeed: number;
+  avgCarnivoreSize: number;
+  avgCarnivoreVision: number;
+}
+
+export interface NearbyAnimalInfo {
+  id: number;
+  name: string;
+  type: 'herbivore' | 'carnivore';
+  generation: number;
+  distance: number;
+  badgeColor: string;
+}
+
+export interface HoveredAnimalInfo {
+  id: number;
+  name: string;
+  type: 'herbivore' | 'carnivore';
+  generation: number;
+  health: number;
+  maxHealth: number;
+  badgeColor: string;
+}
+
 export interface PossessedSnapshot {
   id: number;
   type: 'herbivore' | 'carnivore';
+  speciesName: string;
+  badgeColor: string;
+  generation: number;
+  offspringCount: number;
+  nearbyAnimal: NearbyAnimalInfo | null;
   energy: number;
   maxEnergy: number;
   health: number;
@@ -87,6 +124,8 @@ export interface SimStats {
   maxBioEnergy: number;
   activeTool: KeeperTool;
   possessed: PossessedSnapshot | null;
+  hoveredAnimal: HoveredAnimalInfo | null;
   ecosystemAliveSeconds: number;
   ecosystemExtinct: boolean;
+  genetics: GeneticsSummary;
 }

@@ -1,49 +1,47 @@
 # Project Status — Echoes of Evolution
 
-**Current Authorized Phase:** Phase 1 — Project Foundation and Living Ecosystem  
-**Status:** Implemented & Headless/Build Verified (Live Browser Visual Check Pending User Run)
+**Current Authorized Phase:** Phase 2 — Genetic System and Reproduction  
+**Status:** Implemented & Build/Multi-Generation Verified (Awaiting User Approval for Phase 3)
 
-## Completed Features (Phase 1)
+## Completed Features
+
+### Phase 1 — Project Foundation and Living Ecosystem
 - [x] Vite + React + TypeScript project scaffold
-- [x] Three.js WebGL scene, `OrbitControls`, resize handling, resource disposal
-- [x] Endless chunk-streamed procedural open-world terrain with analytical normals (`TerrainGenerator`, `TerrainMesh`)
-- [x] Camera-following shadows, atmospheric horizon fog, and analytical `DayNightCycle` (`LightingManager`)
-- [x] Chunk-deterministic instanced vegetation (trees, rocks, grass tufts) + 420 regenerating edible plants (`EnvironmentSystem`, `VegetationRenderer`)
-- [x] Unbounded 2D `SpatialGrid` hash for arbitrary open-world neighbor/radius lookups
-- [x] Three organism types: Plant, Herbivore, Carnivore (`OrganismFactory`, `OrganismRenderer`)
-- [x] Steering movement with tree avoidance, boundary containment, and terrain height clamping (`MovementSystem`)
-- [x] Grazing, predator-prey hunting, fleeing, hunger, energy drain, and starvation (`InteractionSystem`, `MetabolismSystem`)
-- [x] Start / Pause / Resume / Reset / New Seed / Speed (`1x`, `2x`, `4x`) / Day-Night UI & live telemetry (`ControlBar`, `HudOverlay`)
-- [x] Hybrid Playable Mode: 3rd-person Creature Possession (`WASD` + `Shift` + follow camera + Energy/Hunger/Score HUD) and Bio-Energy Ecosystem Keeper tools (Plant Bush, Spawn Herbivore/Carnivore, Lure Ping, Balance Timer)
+- [x] Three.js WebGL scene, `OrbitControls` + `WASD` Observer camera, resize handling, resource disposal
+- [x] Endless chunk-streamed procedural open-world terrain with IRL biomes and analytical normals (`TerrainGenerator`, `BiomeSystem`, `TerrainMesh`)
+- [x] Atmospheric gradient sky dome, solar aureole, sun/moon discs, wind-drifting clouds (`SkyRenderer`), and soaring/flapping bird flocks (`BirdFlockRenderer`)
+- [x] Dynamic biome-aware weather (`WeatherSystem`, `WeatherRenderer`) and GPU vertex-shader wind sway on grass, trees, and edible plants (`WindShader`, `VegetationRenderer`)
+- [x] Camera-following shadows, fog, and 5-minute analytical `DayNightCycle` (`LightingManager`)
+- [x] Unbounded 2D `SpatialGrid` hash and pre-game Observer vs. Animal mode selector with automatic per-session random seeds
+- [x] Three organism types with pack hunting, escape tactics, and combat-only 3D health bars (`OrganismFactory`, `OrganismRenderer`, `InteractionSystem`)
+
+### Phase 2 — Genetic System and Reproduction
+- [x] `Genome` DNA representation (`speedGene`, `sizeGene`, `visionGene`, `efficiencyGene`, `reproDriveGene`, `coatHueShift`, `escapeStyle`) (`src/genetics/Genome.ts`)
+- [x] Biological phenotype expression with realistic speed/size/metabolism trade-offs (`expressPhenotype`)
+- [x] Sexual genetic crossover (`crossoverGenomes`) and bounded random mutations (`mutateGenome`)
+- [x] Mate-seeking behavior, energy-gated reproduction, reproduction cooldowns, and carrying-capacity caps (`ReproductionSystem`)
+- [x] Juvenile-to-adult growth scaling (`0.58x -> 1.0x`) and visual coat hue variation in 3D (`MetabolismSystem`, `OrganismRenderer`)
+- [x] Generation tracking (`generation`, `parentIds`, `maxGeneration`, `avgGeneration`), reproductive fitness (`offspringCount`, `fitness`), and real population genetics telemetry (`DNA` strip in `ControlBar` + `Gen` badge in `HudOverlay`)
 
 ## Incomplete / Future Features (Deferred to Later Phases)
-- Phase 2: Genetic representation, inheritance, mutations, reproduction, generation tracking
-- Phase 3: Natural selection analytics, lineages, diversity metrics
+- Phase 3: Natural selection analytics, evolutionary lineages, genetic diversity metrics, species differentiation
 - Phase 4: Lightweight neural-network decision making
 - Phase 5: Python + PyTorch + FastAPI reinforcement learning backend
-- Phase 6–10: Multi-biomes, speciation, God Mode, scientific charts, Web Worker/LOD optimization
+- Phase 6–10: Seasonal disasters, speciation clustering, God Mode, scientific charts, Web Worker/LOD optimization
 
 ## Current Architecture
-- `src/engine/` — Pure TypeScript fixed-timestep `SimulationEngine`, `SpatialGrid`, `SeededRandom`
-- `src/world/` — `TerrainGenerator`, `EnvironmentSystem`, `DayNightCycle`
+- `src/genetics/` — `Genome` (DNA schema, founder generation, crossover, mutation, phenotype expression)
+- `src/engine/` — Fixed-timestep `SimulationEngine`, `SpatialGrid`, `SeededRandom`
+- `src/world/` — `TerrainGenerator`, `BiomeSystem`, `WeatherSystem`, `EnvironmentSystem`, `DayNightCycle`
 - `src/entities/` — `OrganismFactory`
-- `src/systems/` — `InteractionSystem`, `MovementSystem`, `MetabolismSystem`
-- `src/rendering/` — `SceneManager`, `LightingManager`, `TerrainMesh`, `VegetationRenderer`, `OrganismRenderer`
+- `src/systems/` — `InteractionSystem`, `MovementSystem`, `MetabolismSystem`, `ReproductionSystem`
+- `src/rendering/` — `SceneManager`, `SkyRenderer`, `BirdFlockRenderer`, `WindShader`, `WeatherRenderer`, `LightingManager`, `TerrainMesh`, `VegetationRenderer`, `OrganismRenderer`
 - `src/ui/` — `HudOverlay`, `ControlBar`
-
-## Important Technical Decisions
-1. **Simulation decoupled from rendering:** `SimulationEngine` runs on pure data structures and fixed `1/30s` timesteps so future phases (saves, headless RL parity, Web Workers) require no rewrite.
-2. **SpatialGrid & InstancedMesh from Phase 1:** Avoids $O(N^2)$ neighbor checks and keeps vegetation/plant draw calls minimal.
-3. **Direct Three.js over R3F:** Gives fine-grained control over instanced buffers, shadow frustums, and manual animation loops.
-
-## Known Bugs
-- None observed in TypeScript compilation, Vite build, or headless 90-second simulation run.
 
 ## Testing Results
 - `npm run typecheck` (`tsc --noEmit`): **Passed** (0 errors).
-- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in 2.15s, 50 modules transformed).
-- Headless hybrid gameplay & open-world `SimulationEngine` verification (`verify_sim.ts`): **Passed** (Keeper tools spawned 1 plant, 1 herbivore, 1 carnivore + ping; `WASD` possession moved `9.59` units in 2s; 90s run grazed `389` plants, caught `34` prey, tracked `92s` balance timer).
-- Live browser WebGL inspection via `chrome_devtools` MCP: **Not completed** (Chrome remote debugging / `DevToolsActivePort` not active on host). Run `npm run dev` and open `http://localhost:5173/` to play and inspect WebGL visuals directly.
+- `npm run build` (`tsc -b && vite build`): **Passed** (`dist/` built in `2.25s`, `58` modules transformed).
+- Headless 300-second Phase 2 multi-generation simulation (`verify_phase2.ts`): **Passed** (`158` births, `290` mutations, reached Generation `7`, `avgGeneration = 3.08`, `115` herbivores, `26` carnivores, `3,408.7 ms` CPU time).
 
 ## Next Recommended Task
-- Verify Phase 1 build and live browser behavior, then await user approval for **Phase 2 — Genetic System and Reproduction**.
+- Review Phase 2 multi-generation behavior in the live browser at `http://localhost:5173/`, then authorize **Phase 3 — Natural Selection and Evolution**.
