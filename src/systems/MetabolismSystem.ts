@@ -33,6 +33,7 @@ export class MetabolismSystem {
       if (c.energy <= 0) {
         c.alive = false;
         c.speed = 0;
+        c.deathCause = 'Starved';
         deaths += 1;
       }
     }

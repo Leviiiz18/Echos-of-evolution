@@ -371,7 +371,7 @@ export class OrganismRenderer {
       ) {
         const dx = c.x - possessedCreature.x;
         const dz = c.z - possessedCreature.z;
-        if (dx * dx + dz * dz <= 28 * 28) {
+        if (dx * dx + dz * dz <= 36 * 36) {
           showName = true;
         }
       }

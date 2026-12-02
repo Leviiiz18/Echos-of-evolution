@@ -65,7 +65,10 @@ export interface PossessedSnapshot {
   speciesName: string;
   badgeColor: string;
   generation: number;
+  age: number;
   offspringCount: number;
+  livingOffspringCount: number;
+  deathCause: string | null;
   nearbyAnimal: NearbyAnimalInfo | null;
   energy: number;
   maxEnergy: number;

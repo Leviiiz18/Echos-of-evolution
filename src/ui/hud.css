@@ -74,6 +74,74 @@
   border-color: rgba(255, 255, 255, 0.2);
 }
 
+.death-recap-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.death-recap-card {
+  pointer-events: auto;
+  width: min(360px, calc(100vw - 32px));
+  border-color: rgba(255, 130, 110, 0.45);
+  text-align: center;
+  padding: 16px 18px;
+}
+
+.death-recap-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ff9c8a;
+}
+
+.death-recap-sub {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #d0d7de;
+}
+
+.death-recap-grid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 11px;
+}
+
+.death-recap-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.death-recap-grid span {
+  color: #8b949e;
+}
+
+.death-recap-grid strong {
+  color: #f0f6fc;
+}
+
+.death-recap-actions {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .mini-stat {
   display: inline-flex;
   align-items: center;

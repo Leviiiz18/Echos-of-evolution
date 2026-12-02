@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
 import type { SimStats } from '../types/simulation';
 import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
 
 interface HudOverlayProps {
   stats: SimStats;
-  onPlayRandom: () => void;
+  onReincarnate: () => void;
+  onNewWorld: () => void;
 }
 
 function formatClock(timeOfDay: number): string {
@@ -13,179 +15,268 @@ function formatClock(timeOfDay: number): string {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
 }
 
-export function HudOverlay({ stats, onPlayRandom }: HudOverlayProps) {
+export function HudOverlay({
+  stats,
+  onReincarnate,
+  onNewWorld,
+}: HudOverlayProps) {
   const possessed = stats.possessed;
   const hovered = stats.hoveredAnimal;
   const biomeDef = BIOME_DEFINITIONS[stats.biome.id];
 
+  const [recapDismissedId, setRecapDismissedId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (possessed && possessed.alive && recapDismissedId !== null) {
+      setRecapDismissedId(null);
+    }
+  }, [possessed, recapDismissedId]);
+
+  const showRecap =
+    Boolean(possessed && !possessed.alive && recapDismissedId !== possessed.id);
+
   return (
-    <div className="hud-top">
-      <div className="hud-left-stack">
-        <div className="hud-pill-bar">
-          <span>
-            Day <strong>{stats.dayNumber}</strong> ·{' '}
-            <strong>{formatClock(stats.timeOfDay)}</strong>
-          </span>
-          <span className="pill-sep" />
-          <span className="pill-item">
-            <span
-              className="dot"
-              style={{ background: biomeDef.badgeColor }}
-            />
-            <span>{stats.biome.name}</span>
-            <strong>{stats.biome.temperatureC}°C</strong>
-          </span>
-          <span className="pill-sep" />
-          <strong>{stats.weather.label}</strong>
-        </div>
-
-        {stats.ecosystemExtinct && (
-          <div className="balance-badge balance-badge-warn">
-            Species Extinct!
-          </div>
-        )}
-      </div>
-
-      {possessed ? (
-        <div className="hud-center-stack">
-          <div className="hud-pill-bar possess-strip">
+    <>
+      <div className="hud-top">
+        <div className="hud-left-stack">
+          <div className="hud-pill-bar">
+            <span>
+              Day <strong>{stats.dayNumber}</strong> ·{' '}
+              <strong>{formatClock(stats.timeOfDay)}</strong>
+            </span>
+            <span className="pill-sep" />
             <span className="pill-item">
               <span
                 className="dot"
-                style={{ background: possessed.badgeColor }}
+                style={{ background: biomeDef.badgeColor }}
               />
-              <span className="possess-title">
-                {possessed.speciesName} · G{possessed.generation}
-              </span>
+              <span>{stats.biome.name}</span>
+              <strong>{stats.biome.temperatureC}°C</strong>
             </span>
             <span className="pill-sep" />
-
-            <div className="mini-stat" title="Health">
-              <span>HP</span>
-              <div className="mini-track">
-                <div
-                  className="bar-fill bar-health"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (possessed.health / possessed.maxHealth) * 100))}%`,
-                  }}
-                />
-              </div>
-              <strong>{Math.round(possessed.health)}</strong>
-            </div>
-
-            <div className="mini-stat" title="Energy">
-              <span>EN</span>
-              <div className="mini-track">
-                <div
-                  className="bar-fill bar-energy"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (possessed.energy / possessed.maxEnergy) * 100))}%`,
-                  }}
-                />
-              </div>
-              <strong>{Math.round(possessed.energy)}</strong>
-            </div>
-
-            <div className="mini-stat" title="Hunger">
-              <span>HG</span>
-              <div className="mini-track">
-                <div
-                  className="bar-fill bar-hunger"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, possessed.hunger))}%`,
-                  }}
-                />
-              </div>
-              <strong>{Math.round(possessed.hunger)}%</strong>
-            </div>
-
-            <span className="pill-sep" />
-            <span>
-              {possessed.type === 'herbivore' ? 'Eaten' : 'Kills'}:{' '}
-              <strong>{possessed.score}</strong>
-            </span>
-            <span className="pill-sep" />
-            <span>
-              {possessed.type === 'herbivore' ? 'Dash' : 'Pounce'}:{' '}
-              <strong>
-                {possessed.dashActive
-                  ? 'Active'
-                  : possessed.dashCooldown > 0
-                    ? `${possessed.dashCooldown.toFixed(1)}s`
-                    : 'Ready'}
-              </strong>
-            </span>
-
-            {!possessed.alive && (
-              <>
-                <span className="pill-sep" />
-                <span style={{ color: '#ff9c8a', fontWeight: 700 }}>Dead!</span>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ padding: '3px 8px', fontSize: '11px' }}
-                  disabled={stats.herbivoreCount + stats.carnivoreCount === 0}
-                  onClick={onPlayRandom}
-                >
-                  Respawn
-                </button>
-              </>
-            )}
+            <strong>{stats.weather.label}</strong>
           </div>
 
-          {possessed.nearbyAnimal && (
-            <div className="hud-pill-bar spotted-strip">
-              <span>Spotted:</span>
-              <span
-                className="dot"
-                style={{ background: possessed.nearbyAnimal.badgeColor }}
-              />
-              <strong>{possessed.nearbyAnimal.name}</strong>
-              <span>
-                · G{possessed.nearbyAnimal.generation} ·{' '}
-                {possessed.nearbyAnimal.distance}m
-              </span>
+          {stats.ecosystemExtinct && (
+            <div className="balance-badge balance-badge-warn">
+              Species Extinct!
             </div>
           )}
         </div>
-      ) : (
-        hovered && (
-          <div className="hud-pill-bar spotted-strip">
-            <span
-              className="dot"
-              style={{ background: hovered.badgeColor }}
-            />
-            <strong>{hovered.name}</strong>
-            <span>
-              ({hovered.type === 'herbivore' ? 'Herbivore' : 'Carnivore'}) · G
-              {hovered.generation} · HP {Math.round(hovered.health)}/
-              {hovered.maxHealth}
-            </span>
-          </div>
-        )
-      )}
 
-      <div className="hud-pill-bar pop-strip">
-        <span className="pill-item" title="Available Plants">
-          <span className="dot dot-plant" />
-          <strong>{stats.availablePlantCount}</strong>
-        </span>
-        <span className="pill-sep" />
-        <span className="pill-item" title="Herbivores">
-          <span className="dot dot-herbivore" />
-          <strong>{stats.herbivoreCount}</strong>
-        </span>
-        <span className="pill-sep" />
-        <span className="pill-item" title="Carnivores">
-          <span className="dot dot-carnivore" />
-          <strong>{stats.carnivoreCount}</strong>
-        </span>
-        <span className="pill-sep" />
-        <span className="pill-item" title="Highest Generation">
-          <span>Gen</span>
-          <strong>{stats.genetics.maxGeneration}</strong>
-        </span>
+        {possessed ? (
+          <div className="hud-center-stack">
+            <div className="hud-pill-bar possess-strip">
+              <span className="pill-item">
+                <span
+                  className="dot"
+                  style={{ background: possessed.badgeColor || '#58e6ff' }}
+                />
+                <span className="possess-title">
+                  {possessed.speciesName ||
+                    (possessed.type === 'herbivore'
+                      ? 'Herbivore'
+                      : 'Carnivore')}{' '}
+                  · G{possessed.generation}
+                </span>
+              </span>
+              <span className="pill-sep" />
+
+              <div className="mini-stat" title="Health">
+                <span>HP</span>
+                <div className="mini-track">
+                  <div
+                    className="bar-fill bar-health"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (possessed.health / possessed.maxHealth) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <strong>{Math.round(possessed.health)}</strong>
+              </div>
+
+              <div className="mini-stat" title="Energy">
+                <span>EN</span>
+                <div className="mini-track">
+                  <div
+                    className="bar-fill bar-energy"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (possessed.energy / possessed.maxEnergy) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <strong>{Math.round(possessed.energy)}</strong>
+              </div>
+
+              <div className="mini-stat" title="Hunger">
+                <span>HG</span>
+                <div className="mini-track">
+                  <div
+                    className="bar-fill bar-hunger"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, possessed.hunger))}%`,
+                    }}
+                  />
+                </div>
+                <strong>{Math.round(possessed.hunger)}%</strong>
+              </div>
+
+              <span className="pill-sep" />
+              <span>
+                {possessed.type === 'herbivore' ? 'Eaten' : 'Kills'}:{' '}
+                <strong>{possessed.score}</strong>
+              </span>
+              <span className="pill-sep" />
+              <span>
+                {possessed.type === 'herbivore' ? 'Dash' : 'Pounce'}:{' '}
+                <strong>
+                  {possessed.dashActive
+                    ? 'Active'
+                    : possessed.dashCooldown > 0
+                      ? `${possessed.dashCooldown.toFixed(1)}s`
+                      : 'Ready'}
+                </strong>
+              </span>
+
+              {!possessed.alive && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#ff9c8a', fontWeight: 700 }}>
+                    Ghost Mode
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '3px 8px', fontSize: '11px' }}
+                    disabled={stats.herbivoreCount + stats.carnivoreCount === 0}
+                    onClick={onReincarnate}
+                  >
+                    {possessed.livingOffspringCount > 0
+                      ? 'Play Offspring'
+                      : 'Reincarnate'}
+                  </button>
+                </>
+              )}
+            </div>
+
+            {possessed.alive && possessed.nearbyAnimal && (
+              <div className="hud-pill-bar spotted-strip">
+                <span>Spotted:</span>
+                <span
+                  className="dot"
+                  style={{ background: possessed.nearbyAnimal.badgeColor }}
+                />
+                <strong>{possessed.nearbyAnimal.name}</strong>
+                <span>
+                  · G{possessed.nearbyAnimal.generation} ·{' '}
+                  {possessed.nearbyAnimal.distance}m
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+          hovered && (
+            <div className="hud-pill-bar spotted-strip">
+              <span
+                className="dot"
+                style={{ background: hovered.badgeColor }}
+              />
+              <strong>{hovered.name}</strong>
+              <span>
+                ({hovered.type === 'herbivore' ? 'Herbivore' : 'Carnivore'}) · G
+                {hovered.generation} · HP {Math.round(hovered.health)}/
+                {hovered.maxHealth}
+              </span>
+            </div>
+          )
+        )}
+
+        <div className="hud-pill-bar pop-strip">
+          <span className="pill-item" title="Available Plants">
+            <span className="dot dot-plant" />
+            <strong>{stats.availablePlantCount}</strong>
+          </span>
+          <span className="pill-sep" />
+          <span className="pill-item" title="Herbivores">
+            <span className="dot dot-herbivore" />
+            <strong>{stats.herbivoreCount}</strong>
+          </span>
+          <span className="pill-sep" />
+          <span className="pill-item" title="Carnivores">
+            <span className="dot dot-carnivore" />
+            <strong>{stats.carnivoreCount}</strong>
+          </span>
+          <span className="pill-sep" />
+          <span className="pill-item" title="Highest Generation">
+            <span>Gen</span>
+            <strong>{stats.genetics.maxGeneration}</strong>
+          </span>
+        </div>
       </div>
-    </div>
+
+      {showRecap && possessed && (
+        <div className="death-recap-wrap">
+          <div className="hud-card death-recap-card">
+            <div className="death-recap-title">Life Ended</div>
+            <div className="death-recap-sub">
+              <span
+                className="dot"
+                style={{ background: possessed.badgeColor || '#58e6ff' }}
+              />
+              <strong>
+                {possessed.speciesName ||
+                  (possessed.type === 'herbivore' ? 'Herbivore' : 'Carnivore')}
+              </strong>
+              <span>· Gen {possessed.generation}</span>
+            </div>
+
+            <div className="death-recap-grid">
+              <div>
+                <span>Cause</span>
+                <strong>{possessed.deathCause ?? 'Perished'}</strong>
+              </div>
+              <div>
+                <span>Survived</span>
+                <strong>{Math.round(possessed.age)}s</strong>
+              </div>
+              <div>
+                <span>{possessed.type === 'herbivore' ? 'Grazed' : 'Kills'}</span>
+                <strong>{possessed.score}</strong>
+              </div>
+              <div>
+                <span>Offspring</span>
+                <strong>
+                  {possessed.offspringCount} ({possessed.livingOffspringCount}{' '}
+                  alive)
+                </strong>
+              </div>
+            </div>
+
+            <div className="death-recap-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={stats.herbivoreCount + stats.carnivoreCount === 0}
+                onClick={onReincarnate}
+              >
+                {possessed.livingOffspringCount > 0
+                  ? 'Continue as Offspring'
+                  : 'Reincarnate Random'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setRecapDismissedId(possessed.id)}
+              >
+                Spectate (WASD)
+              </button>
+              <button type="button" className="btn" onClick={onNewWorld}>
+                New World
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

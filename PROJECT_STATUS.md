@@ -22,6 +22,7 @@
 - [x] Mate-seeking behavior, energy-gated reproduction, reproduction cooldowns, and carrying-capacity caps (`ReproductionSystem`)
 - [x] Juvenile-to-adult growth scaling (`0.58x -> 1.0x`) and visual coat hue variation in 3D (`MetabolismSystem`, `OrganismRenderer`)
 - [x] Generation tracking (`generation`, `parentIds`, `maxGeneration`, `avgGeneration`), reproductive fitness (`offspringCount`, `fitness`), and real population genetics telemetry (`DNA` strip in `ControlBar` + `Gen` badge in `HudOverlay`)
+- [x] 8 distinctly colored named animal kinds (`SpeciesCatalog`), floating encounter/hover nameplates, carnivore-vs-carnivore hunting, and post-death Legacy Offspring Reincarnation + Death Recap + Ghost Spectator mode
 
 ## Incomplete / Future Features (Deferred to Later Phases)
 - Phase 3: Natural selection analytics, evolutionary lineages, genetic diversity metrics, species differentiation

@@ -680,6 +680,7 @@ export class InteractionSystem {
       prey.alive = false;
       prey.speed = 0;
       prey.injuredTimer = 0;
+      prey.deathCause = `Killed by ${carnivore.speciesName}`;
 
       // Share kill food with nearby same-pack hunters
       const packSharers: CreatureEntity[] = [];

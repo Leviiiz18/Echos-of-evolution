@@ -92,6 +92,7 @@ export interface CreatureEntity extends SpatialItem {
   maturityAge: number;
   growthScale: number;
   fitness: number;
+  deathCause: string | null;
 }
 
 export interface TreeObstacle extends SpatialItem {

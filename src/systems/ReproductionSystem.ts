@@ -22,6 +22,8 @@ export interface ReproductionStats {
  */
 export class ReproductionSystem {
   canReproduce(c: CreatureEntity): boolean {
+    const validState =
+      c.playerControlled || (c.state !== 'flee' && c.state !== 'hunt');
     return (
       c.alive &&
       c.age >= c.maturityAge &&
@@ -29,8 +31,7 @@ export class ReproductionSystem {
       c.energy >= c.maxEnergy * c.reproThresholdRatio &&
       c.health >= c.maxHealth * 0.65 &&
       c.hunger < 58 &&
-      c.state !== 'flee' &&
-      c.state !== 'hunt'
+      validState
     );
   }
 
@@ -86,21 +87,23 @@ export class ReproductionSystem {
 
     let births = 0;
     let mutations = 0;
-    const pairDistSq = MATE_PAIR_RADIUS * MATE_PAIR_RADIUS;
-
     for (let i = 0; i < list.length; i++) {
       if (aliveCount + births >= cap) break;
       const parentA = list[i];
       if (!this.canReproduce(parentA)) continue;
 
+      const searchRadius = parentA.playerControlled
+        ? MATE_PAIR_RADIUS * 1.45
+        : MATE_PAIR_RADIUS;
+      const maxDistSq = searchRadius * searchRadius;
       const mateMatch = sameSpeciesGrid.findNearest(
         parentA.x,
         parentA.z,
-        MATE_PAIR_RADIUS,
+        searchRadius,
         (other) =>
           other.id !== parentA.id &&
           this.canReproduce(other) &&
-          (other.x - parentA.x) ** 2 + (other.z - parentA.z) ** 2 <= pairDistSq
+          (other.x - parentA.x) ** 2 + (other.z - parentA.z) ** 2 <= maxDistSq
       );
 
       if (!mateMatch) continue;

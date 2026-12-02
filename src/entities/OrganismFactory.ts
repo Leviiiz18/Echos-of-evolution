@@ -153,6 +153,7 @@ export class OrganismFactory {
       maturityAge,
       growthScale: isOffspring ? 0.58 : 1.0,
       fitness: 0,
+      deathCause: null,
     };
   }
 

@@ -206,6 +206,20 @@ export class SimulationEngine {
   }
 
   /**
+   * Continues as a living offspring of the current/deceased creature if one
+   * exists, otherwise reincarnates into a random living animal.
+   */
+  reincarnateLegacyOrRandom(): boolean {
+    if (this.possessedId !== null) {
+      const child = this.findBestLivingOffspring(this.possessedId);
+      if (child) {
+        return this.possessById(child.id);
+      }
+    }
+    return this.possessRandom();
+  }
+
+  /**
    * Randomly assigns the player to an alive creature in the ecosystem
    * (random species when both exist, then random individual).
    */
@@ -452,7 +466,7 @@ export class SimulationEngine {
     const possessedEntity = this.getPossessedEntity();
     let nearbyAnimal: NearbyAnimalInfo | null = null;
     if (possessedEntity && possessedEntity.alive) {
-      let bestDistSq = 28 * 28;
+      let bestDistSq = 36 * 36;
       let nearest: CreatureEntity | null = null;
       for (let i = 0; i < this.herbivores.length; i++) {
         const h = this.herbivores[i];
@@ -503,6 +517,20 @@ export class SimulationEngine {
           }
         : null;
 
+    let livingOffspringCount = 0;
+    if (possessedEntity) {
+      const list =
+        possessedEntity.type === 'herbivore'
+          ? this.herbivores
+          : this.carnivores;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.alive && c.parentIds && c.parentIds.includes(possessedEntity.id)) {
+          livingOffspringCount++;
+        }
+      }
+    }
+
     const possessed: PossessedSnapshot | null = possessedEntity
       ? {
           id: possessedEntity.id,
@@ -511,7 +539,10 @@ export class SimulationEngine {
           badgeColor:
             SPECIES_PROFILES[possessedEntity.speciesKind].badgeColor,
           generation: possessedEntity.generation,
+          age: possessedEntity.age,
           offspringCount: possessedEntity.offspringCount,
+          livingOffspringCount,
+          deathCause: possessedEntity.deathCause,
           nearbyAnimal,
           energy: possessedEntity.energy,
           maxEnergy: possessedEntity.maxEnergy,
@@ -845,6 +876,23 @@ export class SimulationEngine {
     this.weather.update(dt, focalBiome, this.rng);
   }
 
+  private findBestLivingOffspring(parentId: number): CreatureEntity | null {
+    let best: CreatureEntity | null = null;
+    const scan = (list: CreatureEntity[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (!c.alive || !c.parentIds) continue;
+        if (!c.parentIds.includes(parentId)) continue;
+        if (!best || c.generation > best.generation) {
+          best = c;
+        }
+      }
+    };
+    scan(this.herbivores);
+    scan(this.carnivores);
+    return best;
+  }
+
   private findCreatureById(id: number): CreatureEntity | null {
     for (let i = 0; i < this.herbivores.length; i++) {
       if (this.herbivores[i].id === id) return this.herbivores[i];
@@ -860,4 +908,9 @@ export class SimulationEngine {
     const prev = this.findCreatureById(this.possessedId);
     if (prev) prev.playerControlled = false;
   }
+}
+
+const viteMeta = import.meta as { hot?: { decline?: () => void } };
+if (viteMeta.hot?.decline) {
+  viteMeta.hot.decline();
 }

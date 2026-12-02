@@ -12,7 +12,11 @@ export function App() {
   const engineRef = useRef<SimulationEngine | null>(null);
   const sceneRef = useRef<SceneManager | null>(null);
 
-  if (!engineRef.current) {
+  if (
+    !engineRef.current ||
+    (engineRef.current.herbivores[0] &&
+      !engineRef.current.herbivores[0].speciesName)
+  ) {
     engineRef.current = new SimulationEngine();
   }
 
@@ -36,7 +40,7 @@ export function App() {
       scene.dispose();
       sceneRef.current = null;
     };
-  }, []);
+  }, [engineRef.current]);
 
   const syncStatsNow = () => {
     const engine = engineRef.current;
@@ -93,8 +97,8 @@ export function App() {
     syncStatsNow();
   };
 
-  const handlePlayRandom = () => {
-    engineRef.current?.possessRandom();
+  const handleReincarnate = () => {
+    engineRef.current?.reincarnateLegacyOrRandom();
     syncStatsNow();
   };
 
@@ -153,7 +157,8 @@ export function App() {
         <div className="hud-layer">
           <HudOverlay
             stats={stats}
-            onPlayRandom={handlePlayRandom}
+            onReincarnate={handleReincarnate}
+            onNewWorld={handleResetWorld}
           />
           <ControlBar
             status={stats.status}
