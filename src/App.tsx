@@ -4,6 +4,7 @@ import { SceneManager } from './rendering/SceneManager';
 import type { KeeperTool, SimSpeed, SimStats } from './types/simulation';
 import { ControlBar } from './ui/ControlBar';
 import { HudOverlay } from './ui/HudOverlay';
+import { BIOME_DEFINITIONS } from './world/BiomeSystem';
 import './ui/hud.css';
 
 export function App() {
@@ -18,6 +19,7 @@ export function App() {
   const [stats, setStats] = useState<SimStats>(() =>
     engineRef.current!.getStats(60)
   );
+  const [modeSelected, setModeSelected] = useState(false);
 
   useEffect(() => {
     const container = viewportRef.current;
@@ -43,19 +45,28 @@ export function App() {
     setStats(engine.getStats(scene ? scene.getFps() : 60));
   };
 
+  const handleStartObserver = () => {
+    engineRef.current?.releasePossession();
+    engineRef.current?.start();
+    setModeSelected(true);
+    syncStatsNow();
+  };
+
+  const handleStartAnimal = () => {
+    engineRef.current?.possessRandom();
+    setModeSelected(true);
+    syncStatsNow();
+  };
+
   const handleToggleRun = () => {
     engineRef.current?.toggleRun();
     syncStatsNow();
   };
 
-  const handleResetSameSeed = () => {
+  const handleResetWorld = () => {
     engineRef.current?.reset(undefined, false);
-    syncStatsNow();
-  };
-
-  const handleNewWorld = () => {
-    const randomSeed = Math.floor(1000 + Math.random() * 900000);
-    engineRef.current?.reset(randomSeed, false);
+    sceneRef.current?.resetCamera();
+    setModeSelected(false);
     syncStatsNow();
   };
 
@@ -87,37 +98,80 @@ export function App() {
     syncStatsNow();
   };
 
-  const handleExitPossession = () => {
-    engineRef.current?.releasePossession();
-    syncStatsNow();
-  };
+  const biomeDef = BIOME_DEFINITIONS[stats.biome.id];
 
   return (
     <div className="app-root">
       <div ref={viewportRef} className="viewport-canvas" />
-      <div className="hud-layer">
-        <HudOverlay
-          stats={stats}
-          onPlayRandom={handlePlayRandom}
-          onExitPossession={handleExitPossession}
-        />
-        <ControlBar
-          status={stats.status}
-          speed={stats.speed}
-          dayNightEnabled={stats.enableDayNight}
-          bioEnergy={stats.bioEnergy}
-          maxBioEnergy={stats.maxBioEnergy}
-          activeTool={stats.activeTool}
-          isPossessing={Boolean(stats.possessed)}
-          onSelectTool={handleSelectTool}
-          onToggleRun={handleToggleRun}
-          onResetSameSeed={handleResetSameSeed}
-          onNewWorld={handleNewWorld}
-          onChangeSpeed={handleChangeSpeed}
-          onToggleDayNight={handleToggleDayNight}
-          onResetCamera={handleResetCamera}
-        />
-      </div>
+
+      {!modeSelected ? (
+        <div className="start-backdrop">
+          <div className="start-modal">
+            <div className="start-title">Echoes of Evolution</div>
+            <div className="start-subtitle">
+              Choose how you want to enter this world
+            </div>
+
+            <div className="start-world-pill">
+              <span
+                className="dot"
+                style={{ background: biomeDef.badgeColor }}
+              />
+              <span>
+                {stats.biome.name} ({stats.biome.temperatureC}°C)
+              </span>
+              <span>·</span>
+              <strong>{stats.weather.label}</strong>
+            </div>
+
+            <div className="start-actions">
+              <button
+                type="button"
+                className="start-choice-btn"
+                onClick={handleStartObserver}
+              >
+                <span className="start-choice-title">Play as Observer</span>
+                <span className="start-choice-desc">
+                  Roam the endless world, watch herds &amp; use Keeper tools
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="start-choice-btn start-choice-primary"
+                onClick={handleStartAnimal}
+              >
+                <span className="start-choice-title">Play as Animal</span>
+                <span className="start-choice-desc">
+                  Spawn randomly as a Herbivore or Carnivore and survive
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="hud-layer">
+          <HudOverlay
+            stats={stats}
+            onPlayRandom={handlePlayRandom}
+          />
+          <ControlBar
+            status={stats.status}
+            speed={stats.speed}
+            dayNightEnabled={stats.enableDayNight}
+            bioEnergy={stats.bioEnergy}
+            maxBioEnergy={stats.maxBioEnergy}
+            activeTool={stats.activeTool}
+            isPossessing={Boolean(stats.possessed)}
+            onSelectTool={handleSelectTool}
+            onToggleRun={handleToggleRun}
+            onResetWorld={handleResetWorld}
+            onChangeSpeed={handleChangeSpeed}
+            onToggleDayNight={handleToggleDayNight}
+            onResetCamera={handleResetCamera}
+          />
+        </div>
+      )}
     </div>
   );
 }

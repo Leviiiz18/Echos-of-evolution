@@ -43,8 +43,8 @@ export class DayNightCycle {
     this.dayDurationSeconds = Math.max(30, seconds);
   }
 
-  reset(enabled: boolean): void {
-    this.timeOfDay = 0.42;
+  reset(enabled: boolean, startTimeOfDay = 0.42): void {
+    this.timeOfDay = startTimeOfDay;
     this.dayNumber = 1;
     this.enabled = enabled;
   }

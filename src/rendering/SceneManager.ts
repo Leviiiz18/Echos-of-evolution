@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { SimulationEngine } from '../engine/SimulationEngine';
 import type { KeeperTool } from '../types/simulation';
+import { BirdFlockRenderer } from './BirdFlockRenderer';
 import { LightingManager } from './LightingManager';
 import { OrganismRenderer } from './OrganismRenderer';
+import { SkyRenderer } from './SkyRenderer';
 import { TerrainMesh } from './TerrainMesh';
 import { VegetationRenderer } from './VegetationRenderer';
 import { WeatherRenderer } from './WeatherRenderer';
@@ -31,6 +33,8 @@ export class SceneManager {
   private readonly controls: OrbitControls;
 
   private readonly lighting: LightingManager;
+  private readonly skyRenderer = new SkyRenderer();
+  private readonly birdRenderer = new BirdFlockRenderer();
   private readonly terrainMesh = new TerrainMesh();
   private readonly vegetationRenderer = new VegetationRenderer();
   private readonly organismRenderer = new OrganismRenderer();
@@ -83,7 +87,7 @@ export class SceneManager {
 
     this.scene = new THREE.Scene();
 
-    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 780);
+    this.camera = new THREE.PerspectiveCamera(50, width / height, 0.5, 1200);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
@@ -92,6 +96,8 @@ export class SceneManager {
     this.controls.maxDistance = 240;
 
     this.lighting = new LightingManager(this.scene);
+    this.scene.add(this.skyRenderer.group);
+    this.scene.add(this.birdRenderer.group);
     this.scene.add(this.terrainMesh.group);
     this.scene.add(this.vegetationRenderer.group);
     this.scene.add(this.organismRenderer.group);
@@ -116,6 +122,7 @@ export class SceneManager {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
 
@@ -202,16 +209,19 @@ export class SceneManager {
       if (!possessed) {
         this.lastPossessedId = null;
       }
+      this.applyObserverWasd(dt);
       this.controls.update();
       const desiredTargetY =
         this.engine.terrain.getHeightAt(
           this.controls.target.x,
           this.controls.target.z
         ) + 2;
-      this.controls.target.y += (desiredTargetY - this.controls.target.y) * 0.12;
+      const prevTargetY = this.controls.target.y;
+      this.controls.target.y += (desiredTargetY - prevTargetY) * 0.12;
       if (this.controls.target.y < desiredTargetY - 1) {
         this.controls.target.y = desiredTargetY - 1;
       }
+      this.camera.position.y += this.controls.target.y - prevTargetY;
     }
 
     // Stream endless terrain & vegetation chunks around camera target
@@ -237,6 +247,22 @@ export class SceneManager {
     this.lighting.applyAtmosphere(dayNightState, weatherMods, tx, tz);
     const weatherDt =
       this.engine.getStatus() === 'running' ? dt * this.engine.getSpeed() : dt;
+    this.skyRenderer.update(
+      weatherDt,
+      tx,
+      tz,
+      dayNightState,
+      weatherMods,
+      this.lighting.getFogColor()
+    );
+    this.birdRenderer.update(
+      weatherDt,
+      tx,
+      tz,
+      this.engine.terrain,
+      weatherMods,
+      dayNightState.nightFactor
+    );
     this.weatherRenderer.update(
       weatherDt,
       tx,
@@ -245,8 +271,13 @@ export class SceneManager {
       weatherMods,
       dayNightState.nightFactor
     );
+    this.vegetationRenderer.updateWind(weatherDt, weatherMods);
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
-    this.organismRenderer.sync(this.engine.herbivores, this.engine.carnivores);
+    this.organismRenderer.sync(
+      this.engine.herbivores,
+      this.engine.carnivores,
+      this.camera.quaternion
+    );
 
     const ping = this.engine.activePing;
     if (ping && ping.remaining > 0) {
@@ -269,6 +300,48 @@ export class SceneManager {
       this.onStatsUpdate?.();
     }
   };
+
+  private applyObserverWasd(dt: number): void {
+    let fwd = 0;
+    let strafe = 0;
+    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) fwd += 1;
+    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) fwd -= 1;
+    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) strafe += 1;
+    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) strafe -= 1;
+
+    if (fwd === 0 && strafe === 0) return;
+
+    let fx = this.controls.target.x - this.camera.position.x;
+    let fz = this.controls.target.z - this.camera.position.z;
+    const fLen = Math.hypot(fx, fz);
+    if (fLen < 0.001) {
+      fx = 0;
+      fz = -1;
+    } else {
+      fx /= fLen;
+      fz /= fLen;
+    }
+    const rx = -fz;
+    const rz = fx;
+
+    let moveX = fx * fwd + rx * strafe;
+    let moveZ = fz * fwd + rz * strafe;
+    const mLen = Math.hypot(moveX, moveZ) || 1;
+    moveX /= mLen;
+    moveZ /= mLen;
+
+    const camDist = this.camera.position.distanceTo(this.controls.target);
+    const sprint =
+      this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
+    const panSpeed = Math.max(30, camDist * 0.7) * (sprint ? 2.1 : 1.0);
+
+    const dx = moveX * panSpeed * dt;
+    const dz = moveZ * panSpeed * dt;
+    this.controls.target.x += dx;
+    this.controls.target.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.z += dz;
+  }
 
   private pushKeyboardInput(): void {
     let forward = 0;
@@ -293,12 +366,10 @@ export class SceneManager {
     }
 
     if (e.code === 'Escape') {
-      if (this.engine.getPossessedEntity()) {
-        this.engine.releasePossession();
-      } else {
+      if (!this.engine.getPossessedEntity()) {
         this.engine.setActiveTool('observe');
+        this.onStatsUpdate?.();
       }
-      this.onStatsUpdate?.();
       return;
     }
 
@@ -311,6 +382,10 @@ export class SceneManager {
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     this.keysPressed.delete(e.code);
+  };
+
+  private handleWindowBlur = (): void => {
+    this.keysPressed.clear();
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
@@ -360,12 +435,15 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
 
     this.pingMesh.geometry.dispose();
     (this.pingMesh.material as THREE.Material).dispose();
     this.controls.dispose();
+    this.skyRenderer.dispose();
+    this.birdRenderer.dispose();
     this.terrainMesh.dispose();
     this.vegetationRenderer.dispose();
     this.organismRenderer.dispose();

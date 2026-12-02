@@ -132,4 +132,8 @@ export class LightingManager {
     );
     this.fog.density = weather.fogDensity;
   }
+
+  getFogColor(): THREE.Color {
+    return this.fog.color;
+  }
 }

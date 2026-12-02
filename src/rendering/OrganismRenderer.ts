@@ -7,6 +7,8 @@ interface CreatureRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   legs: THREE.Mesh[];
+  healthBar: THREE.Group;
+  healthFill: THREE.Mesh;
 }
 
 /**
@@ -46,6 +48,15 @@ export class OrganismRenderer {
   private readonly eyeMat: THREE.MeshStandardMaterial;
 
   private readonly playerRing: THREE.Mesh;
+
+  private readonly healthBgGeom: THREE.BufferGeometry;
+  private readonly healthFillGeom: THREE.BufferGeometry;
+  private readonly healthBgMat: THREE.MeshBasicMaterial;
+  private readonly healthGreenMat: THREE.MeshBasicMaterial;
+  private readonly healthAmberMat: THREE.MeshBasicMaterial;
+  private readonly healthRedMat: THREE.MeshBasicMaterial;
+  private readonly activePreyIds = new Set<number>();
+  private readonly invQuat = new THREE.Quaternion();
 
   constructor() {
     // Herbivore shared assets (graceful tan/cream grazer)
@@ -119,6 +130,29 @@ export class OrganismRenderer {
     this.sharedGeometries.push(ringGeom);
     this.sharedMaterials.push(ringMat);
     this.group.add(this.playerRing);
+
+    // Combat-only 3D health bar assets
+    this.healthBgGeom = new THREE.PlaneGeometry(1.24, 0.17);
+    this.healthFillGeom = new THREE.PlaneGeometry(1.16, 0.11);
+    this.healthFillGeom.translate(0.58, 0, 0);
+
+    this.healthBgMat = new THREE.MeshBasicMaterial({
+      color: 0x0b1117,
+      transparent: true,
+      opacity: 0.78,
+      depthTest: true,
+    });
+    this.healthGreenMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
+    this.healthAmberMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    this.healthRedMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
+
+    this.sharedGeometries.push(this.healthBgGeom, this.healthFillGeom);
+    this.sharedMaterials.push(
+      this.healthBgMat,
+      this.healthGreenMat,
+      this.healthAmberMat,
+      this.healthRedMat
+    );
   }
 
   clearRigs(): void {
@@ -128,13 +162,30 @@ export class OrganismRenderer {
     this.rigs.clear();
   }
 
-  sync(herbivores: CreatureEntity[], carnivores: CreatureEntity[]): void {
+  sync(
+    herbivores: CreatureEntity[],
+    carnivores: CreatureEntity[],
+    cameraQuaternion?: THREE.Quaternion
+  ): void {
     this.playerRing.visible = false;
-    this.syncList(herbivores);
-    this.syncList(carnivores);
+    this.activePreyIds.clear();
+
+    for (let i = 0; i < carnivores.length; i++) {
+      const c = carnivores[i];
+      if (c.alive && c.state === 'hunt' && c.targetId !== null) {
+        this.activePreyIds.add(c.targetId);
+      }
+    }
+
+    this.syncList(herbivores, herbivores, cameraQuaternion);
+    this.syncList(carnivores, herbivores, cameraQuaternion);
   }
 
-  private syncList(creatures: CreatureEntity[]): void {
+  private syncList(
+    creatures: CreatureEntity[],
+    herbivores: CreatureEntity[],
+    cameraQuaternion?: THREE.Quaternion
+  ): void {
     for (let i = 0; i < creatures.length; i++) {
       const c = creatures[i];
       let rig = this.rigs.get(c.id);
@@ -215,7 +266,67 @@ export class OrganismRenderer {
       rig.legs[1].rotation.x = -swing * legSwingScale;
       rig.legs[2].rotation.x = -swing * legSwingScale;
       rig.legs[3].rotation.x = swing * legSwingScale;
+
+      // Show health bar ONLY during active hunting / combat
+      let showHealth = false;
+      if (c.type === 'carnivore') {
+        if (!c.playerControlled) {
+          showHealth = c.state === 'hunt';
+        } else {
+          showHealth = c.biteCooldown > 0 || c.dashTimer > 0 || c.injuredTimer > 0;
+          if (!showHealth) {
+            for (let j = 0; j < herbivores.length; j++) {
+              const h = herbivores[j];
+              if (!h.alive) continue;
+              const dx = h.x - c.x;
+              const dz = h.z - c.z;
+              if (dx * dx + dz * dz < 26 * 26) {
+                showHealth = true;
+                break;
+              }
+            }
+          }
+        }
+      } else {
+        showHealth =
+          this.activePreyIds.has(c.id) ||
+          c.state === 'flee' ||
+          c.injuredTimer > 0;
+      }
+
+      rig.healthBar.visible = showHealth;
+      if (showHealth) {
+        const ratio =
+          c.maxHealth > 0
+            ? Math.max(0.02, Math.min(1, c.health / c.maxHealth))
+            : 0;
+        rig.healthFill.scale.x = ratio;
+        rig.healthFill.material =
+          ratio > 0.6
+            ? this.healthGreenMat
+            : ratio > 0.3
+              ? this.healthAmberMat
+              : this.healthRedMat;
+
+        if (cameraQuaternion) {
+          this.invQuat.copy(rig.root.quaternion).invert();
+          rig.healthBar.quaternion.copy(this.invQuat).multiply(cameraQuaternion);
+        }
+      }
     }
+  }
+
+  private createHealthBar(): { healthBar: THREE.Group; healthFill: THREE.Mesh } {
+    const healthBar = new THREE.Group();
+    healthBar.position.set(0, 1.95, 0);
+    healthBar.visible = false;
+
+    const bg = new THREE.Mesh(this.healthBgGeom, this.healthBgMat);
+    const healthFill = new THREE.Mesh(this.healthFillGeom, this.healthGreenMat);
+    healthFill.position.set(-0.58, 0, 0.005);
+
+    healthBar.add(bg, healthFill);
+    return { healthBar, healthFill };
   }
 
   private getHabitatMaterials(
@@ -295,7 +406,10 @@ export class OrganismRenderer {
       legs.push(leg);
     }
 
-    return { root, bodyGroup, legs };
+    const { healthBar, healthFill } = this.createHealthBar();
+    root.add(healthBar);
+
+    return { root, bodyGroup, legs, healthBar, healthFill };
   }
 
   private createCarnivoreRig(biome: BiomeId): CreatureRig {
@@ -357,7 +471,10 @@ export class OrganismRenderer {
       legs.push(leg);
     }
 
-    return { root, bodyGroup, legs };
+    const { healthBar, healthFill } = this.createHealthBar();
+    root.add(healthBar);
+
+    return { root, bodyGroup, legs, healthBar, healthFill };
   }
 
   dispose(): void {

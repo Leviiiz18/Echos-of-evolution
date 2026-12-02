@@ -22,11 +22,22 @@ export class TerrainGenerator {
   readonly ecosystemRadius: number;
 
   private readonly perm: Uint8Array;
+  private readonly offsetX: number;
+  private readonly offsetZ: number;
+  private readonly tempBias: number;
+  private readonly moistBias: number;
+  private readonly reliefScale: number;
 
   constructor(seed: number, ecosystemRadius: number, maxHeight: number) {
     this.seed = seed;
     this.ecosystemRadius = ecosystemRadius;
     this.maxHeight = maxHeight;
+    const rng = new SeededRandom(seed);
+    this.offsetX = rng.range(-5000, 5000);
+    this.offsetZ = rng.range(-5000, 5000);
+    this.tempBias = rng.range(-0.28, 0.28);
+    this.moistBias = rng.range(-0.28, 0.28);
+    this.reliefScale = rng.range(0.82, 1.32);
     this.perm = this.buildPermutation(seed);
   }
 
@@ -35,12 +46,14 @@ export class TerrainGenerator {
    * at world (x, z) before altitude lapse-rate adjustment.
    */
   getRawClimateAt(x: number, z: number): ClimateSample {
-    const tempRaw = this.fbm(x * 0.0044 + 137.4, z * 0.0044 - 89.2, 3);
-    const moistRaw = this.fbm(x * 0.0046 - 211.7, z * 0.0046 + 164.5, 3);
+    const sx = x + this.offsetX;
+    const sz = z + this.offsetZ;
+    const tempRaw = this.fbm(sx * 0.0044 + 137.4, sz * 0.0044 - 89.2, 3);
+    const moistRaw = this.fbm(sx * 0.0046 - 211.7, sz * 0.0046 + 164.5, 3);
 
-    // Stretch FBM [0.25..0.75] range to [0..1] so extreme biomes (desert/tundra/rainforest) form naturally
-    const temperature = clamp01((tempRaw - 0.25) / 0.5);
-    const moisture = clamp01((moistRaw - 0.25) / 0.5);
+    // Stretch FBM [0.25..0.75] range to [0..1] + per-seed regional climate shift
+    const temperature = clamp01((tempRaw - 0.25) / 0.5 + this.tempBias);
+    const moisture = clamp01((moistRaw - 0.25) / 0.5 + this.moistBias);
     return { temperature, moisture };
   }
 
@@ -62,13 +75,16 @@ export class TerrainGenerator {
    * Returns continuous procedural terrain height at any world (x, z).
    */
   getHeightAt(x: number, z: number): number {
+    const sx = x + this.offsetX;
+    const sz = z + this.offsetZ;
+
     // Broad continental rolling hills & wide valleys
-    const macro = this.fbm(x * 0.0055, z * 0.0055, 3);
+    const macro = this.fbm(sx * 0.0055, sz * 0.0055, 3);
     // Medium meadow undulations
-    const meso = this.fbm(x * 0.017 + 19.3, z * 0.017 - 11.7, 3);
+    const meso = this.fbm(sx * 0.017 + 19.3, sz * 0.017 - 11.7, 3);
     // Subtle ridges in elevated regions
     const ridgeRaw =
-      1 - Math.abs(this.fbm(x * 0.011 - 43.1, z * 0.011 + 27.9, 2) * 2 - 1);
+      1 - Math.abs(this.fbm(sx * 0.011 - 43.1, sz * 0.011 + 27.9, 2) * 2 - 1);
     const ridge = ridgeRaw * ridgeRaw;
 
     // Gentle dunes in arid warm regions
@@ -77,16 +93,17 @@ export class TerrainGenerator {
       clamp01((rawClimate.temperature - 0.55) * 2.2) *
       clamp01((0.35 - rawClimate.moisture) * 3.0);
     const duneWave =
-      (Math.sin(x * 0.065 + z * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.2;
+      (Math.sin(sx * 0.065 + sz * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.2;
 
     const baseHeight =
-      macro * this.maxHeight * 0.7 + meso * this.maxHeight * 0.26;
+      (macro * this.maxHeight * 0.7 + meso * this.maxHeight * 0.26) *
+      this.reliefScale;
     const highlandBlend = Math.max(0, (macro - 0.5) / 0.5);
     // Keep the immediate origin clearing a gentle valley floor for starting herds
     const distFromOrigin = Math.hypot(x, z);
     const originValleyEase = clamp01((distFromOrigin - 24) / 80);
     const mountainBoost =
-      ridge * highlandBlend * this.maxHeight * 0.7 * originValleyEase;
+      ridge * highlandBlend * this.maxHeight * 0.7 * this.reliefScale * originValleyEase;
 
     return (
       baseHeight * (1 - aridFactor * 0.35) +

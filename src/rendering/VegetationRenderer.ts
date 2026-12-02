@@ -7,6 +7,8 @@ import {
   type EnvironmentSystem,
 } from '../world/EnvironmentSystem';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
+import type { AtmosphereModifiers } from '../world/WeatherSystem';
+import { applyWindSway, createWindUniforms } from './WindShader';
 
 /**
  * Renders streamed chunk trees (conifers, broadleafs, savannas acacias,
@@ -42,6 +44,21 @@ export class VegetationRenderer {
 
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+  private readonly windUniforms = createWindUniforms();
+
+  updateWind(dt: number, weather: AtmosphereModifiers): void {
+    const speed = Math.hypot(weather.windX, weather.windZ);
+    if (speed > 0.001) {
+      this.windUniforms.uWindDir.value.set(
+        weather.windX / speed,
+        weather.windZ / speed
+      );
+    }
+    const targetStrength = 0.25 + speed * 0.85;
+    this.windUniforms.uWindStrength.value +=
+      (targetStrength - this.windUniforms.uWindStrength.value) * Math.min(1, dt * 3);
+    this.windUniforms.uWindTime.value += dt * (0.9 + speed * 0.65);
+  }
 
   private initInstanceColors(mesh: THREE.InstancedMesh): void {
     this.color.setHex(0xffffff);
@@ -77,6 +94,14 @@ export class VegetationRenderer {
     const maxRocks = totalChunks * config.rocksPerChunk;
     const maxGrass = totalChunks * config.grassPerChunk;
 
+    const treeWind = {
+      anchorY: 0,
+      amplitude: 0.032,
+      frequency: 1.45,
+      spatialScale: 0.055,
+      heightPower: 1.35,
+    };
+
     if (maxTrees > 0) {
       // 1a. Conifer pines
       const cTrunkGeom = new THREE.CylinderGeometry(0.22, 0.36, 2.2, 7);
@@ -85,6 +110,7 @@ export class VegetationRenderer {
         color: 0xffffff,
         roughness: 0.95,
       });
+      applyWindSway(cTrunkMat, this.windUniforms, treeWind);
       this.coniferTrunkMesh = this.createInstanced(cTrunkGeom, cTrunkMat, maxTrees);
 
       const cLowGeom = new THREE.ConeGeometry(1.65, 2.8, 7);
@@ -94,6 +120,7 @@ export class VegetationRenderer {
         roughness: 0.85,
         flatShading: true,
       });
+      applyWindSway(cLowMat, this.windUniforms, treeWind);
       this.coniferLowMesh = this.createInstanced(cLowGeom, cLowMat, maxTrees);
 
       const cHighGeom = new THREE.ConeGeometry(1.2, 2.3, 7);
@@ -103,6 +130,7 @@ export class VegetationRenderer {
         roughness: 0.82,
         flatShading: true,
       });
+      applyWindSway(cHighMat, this.windUniforms, treeWind);
       this.coniferHighMesh = this.createInstanced(cHighGeom, cHighMat, maxTrees);
 
       // 1b. Broadleaf & Acacia trees
@@ -112,6 +140,7 @@ export class VegetationRenderer {
         color: 0xffffff,
         roughness: 0.95,
       });
+      applyWindSway(bTrunkMat, this.windUniforms, treeWind);
       this.broadTrunkMesh = this.createInstanced(bTrunkGeom, bTrunkMat, maxTrees);
 
       const bLowGeom = new THREE.DodecahedronGeometry(1.55, 0);
@@ -121,6 +150,7 @@ export class VegetationRenderer {
         roughness: 0.85,
         flatShading: true,
       });
+      applyWindSway(bLowMat, this.windUniforms, treeWind);
       this.broadLowMesh = this.createInstanced(bLowGeom, bLowMat, maxTrees);
 
       const bHighGeom = new THREE.DodecahedronGeometry(1.15, 0);
@@ -130,6 +160,7 @@ export class VegetationRenderer {
         roughness: 0.82,
         flatShading: true,
       });
+      applyWindSway(bHighMat, this.windUniforms, treeWind);
       this.broadHighMesh = this.createInstanced(bHighGeom, bHighMat, maxTrees);
 
       // 1c. Desert Cacti
@@ -189,7 +220,7 @@ export class VegetationRenderer {
       this.group.add(this.rockMesh);
     }
 
-    // 3. Decorative grass tufts
+    // 3. Decorative grass tufts with travelling wind wave deformation
     if (maxGrass > 0) {
       const grassGeom = new THREE.ConeGeometry(0.14, 0.62, 4);
       grassGeom.translate(0, 0.28, 0);
@@ -197,11 +228,25 @@ export class VegetationRenderer {
         color: 0xffffff,
         roughness: 0.9,
       });
+      applyWindSway(grassMat, this.windUniforms, {
+        anchorY: 0,
+        amplitude: 0.36,
+        frequency: 3.1,
+        spatialScale: 0.14,
+        heightPower: 1.6,
+      });
       this.grassMesh = this.createInstanced(grassGeom, grassMat, maxGrass, false);
       this.group.add(this.grassMesh);
     }
 
-    // 4. Edible Plant Organisms
+    // 4. Edible Plant Organisms (matching wind sway on bushes & berries)
+    const plantWind = {
+      anchorY: 0,
+      amplitude: 0.16,
+      frequency: 2.3,
+      spatialScale: 0.11,
+      heightPower: 1.4,
+    };
     const plantCap = Math.max(MAX_PLANTS_CAPACITY, env.plants.length);
     const leafGeom = new THREE.IcosahedronGeometry(0.55, 0);
     leafGeom.translate(0, 0.35, 0);
@@ -210,6 +255,7 @@ export class VegetationRenderer {
       roughness: 0.78,
       flatShading: true,
     });
+    applyWindSway(leafMat, this.windUniforms, plantWind);
     this.plantLeafMesh = this.createInstanced(leafGeom, leafMat, plantCap);
 
     const berryGeom = new THREE.OctahedronGeometry(0.24, 0);
@@ -220,6 +266,7 @@ export class VegetationRenderer {
       roughness: 0.45,
       flatShading: true,
     });
+    applyWindSway(berryMat, this.windUniforms, plantWind);
     this.plantBerryMesh = new THREE.InstancedMesh(berryGeom, berryMat, plantCap);
     this.plantBerryMesh.castShadow = false;
     this.plantBerryMesh.frustumCulled = false;

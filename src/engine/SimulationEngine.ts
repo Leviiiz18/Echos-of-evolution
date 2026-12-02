@@ -25,8 +25,12 @@ import { WeatherSystem } from '../world/WeatherSystem';
 import { SeededRandom } from './Random';
 import { SpatialGrid } from './SpatialGrid';
 
+export function generateRandomSeed(): number {
+  return Math.floor(100000 + Math.random() * 900000);
+}
+
 export const DEFAULT_SIM_CONFIG: SimConfig = {
-  seed: 4201,
+  seed: 0,
   chunkSize: 64,
   chunkSegments: 24,
   viewChunkRadius: 4,
@@ -114,7 +118,11 @@ export class SimulationEngine {
   private nextPackId = 1;
 
   constructor(config: Partial<SimConfig> = {}) {
-    this.config = { ...DEFAULT_SIM_CONFIG, ...config };
+    this.config = {
+      ...DEFAULT_SIM_CONFIG,
+      ...config,
+      seed: config.seed ?? generateRandomSeed(),
+    };
     this.dayNight = new DayNightCycle(
       this.config.dayDurationSeconds,
       this.config.enableDayNight
@@ -342,7 +350,7 @@ export class SimulationEngine {
   }
 
   reset(newSeed?: number, autoStart = false): void {
-    const seed = newSeed ?? this.config.seed;
+    const seed = newSeed ?? generateRandomSeed();
     this.config.seed = seed;
     this.initWorld(seed);
     this.status = autoStart ? 'running' : 'idle';
@@ -443,7 +451,7 @@ export class SimulationEngine {
     );
 
     this.environment.populateEcosystem(this.terrain, this.config, this.rng);
-    this.dayNight.reset(this.config.enableDayNight);
+    this.dayNight.reset(this.config.enableDayNight, this.rng.range(0.28, 0.72));
 
     this.focusX = 0;
     this.focusZ = 0;

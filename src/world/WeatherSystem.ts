@@ -193,10 +193,7 @@ export class WeatherSystem {
 
   reset(biome: BiomeId, rng: SeededRandom): void {
     this.auto = true;
-    const initialWeather =
-      rng.next() < 0.6 && isWeatherValidForBiome('clear', biome)
-        ? 'clear'
-        : pickWeatherForBiome(biome, rng.next());
+    const initialWeather = pickWeatherForBiome(biome, rng.next());
     this.current = initialWeather;
     this.target = initialWeather;
     this.transition = 1;
