@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { KEEPER_TOOL_COSTS } from '../engine/SimulationEngine';
 import type {
+  EvolutionReport,
   GeneticsSummary,
   KeeperTool,
   SimSpeed,
   SimStatus,
 } from '../types/simulation';
+import { EvolutionPanel } from './EvolutionPanel';
 
 interface ControlBarProps {
   status: SimStatus;
@@ -16,6 +18,7 @@ interface ControlBarProps {
   activeTool: KeeperTool;
   isPossessing: boolean;
   genetics: GeneticsSummary;
+  evolution: EvolutionReport;
   onSelectTool: (tool: KeeperTool) => void;
   onToggleRun: () => void;
   onResetWorld: () => void;
@@ -43,6 +46,7 @@ export function ControlBar({
   activeTool,
   isPossessing,
   genetics,
+  evolution,
   onSelectTool,
   onToggleRun,
   onResetWorld,
@@ -52,6 +56,7 @@ export function ControlBar({
 }: ControlBarProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [dnaOpen, setDnaOpen] = useState(false);
+  const [evoOpen, setEvoOpen] = useState(false);
 
   const primaryLabel =
     status === 'running' ? 'Pause' : status === 'paused' ? 'Resume' : 'Start';
@@ -61,6 +66,8 @@ export function ControlBar({
 
   return (
     <div className="hud-bottom">
+      {evoOpen && <EvolutionPanel evolution={evolution} />}
+
       {dnaOpen && (
         <div className="keeper-dock" style={{ fontSize: '11px', color: '#d0d7de' }}>
           <span>
@@ -186,6 +193,14 @@ export function ControlBar({
           onClick={() => setDnaOpen((prev) => !prev)}
         >
           DNA
+        </button>
+
+        <button
+          type="button"
+          className={`btn ${evoOpen ? 'btn-active' : ''}`}
+          onClick={() => setEvoOpen((prev) => !prev)}
+        >
+          Evolution
         </button>
 
         {!isPossessing && (

@@ -185,7 +185,7 @@ export function HudOverlay({
               <span>
                 ({hovered.type === 'herbivore' ? 'Herbivore' : 'Carnivore'}) · G
                 {hovered.generation} · HP {Math.round(hovered.health)}/
-                {hovered.maxHealth}
+                {hovered.maxHealth} · 🧠 {hovered.brainDecision}
               </span>
             </div>
           )

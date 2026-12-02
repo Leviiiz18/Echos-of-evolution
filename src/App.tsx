@@ -169,6 +169,7 @@ export function App() {
             activeTool={stats.activeTool}
             isPossessing={Boolean(stats.possessed)}
             genetics={stats.genetics}
+            evolution={stats.evolution}
             onSelectTool={handleSelectTool}
             onToggleRun={handleToggleRun}
             onResetWorld={handleResetWorld}

@@ -7,7 +7,7 @@ import type {
 } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
 import { BIOME_DEFINITIONS } from './BiomeSystem';
-import type { TerrainGenerator } from './TerrainGenerator';
+import { WATER_LEVEL, type TerrainGenerator } from './TerrainGenerator';
 
 export interface ChunkProps {
   key: string;
@@ -80,12 +80,17 @@ export class EnvironmentSystem {
         if (slope > 0.36) continue;
 
         const y = terrain.getHeightAt(x, z);
+        if (y < WATER_LEVEL + 0.25) continue;
         const biome = terrain.getBiomeAt(x, z, y);
         const def = BIOME_DEFINITIONS[biome];
-        const acceptProb = Math.min(1, def.treeDensity / 1.85);
+        const acceptProb = Math.min(1, def.treeDensity / 1.55);
         // Consume this slot whether accepted or rejected so sparse biomes stay sparse
         if (rng.next() > acceptProb) break;
-        if (this.tooCloseToList(trees, x, z, 5.6)) continue;
+        const minTreeSep =
+          biome === 'temperate_forest' || biome === 'rainforest' || biome === 'taiga'
+            ? 3.2
+            : 5.6;
+        if (this.tooCloseToList(trees, x, z, minTreeSep)) continue;
 
         const scaleBase =
           biome === 'tundra' || biome === 'alpine'
@@ -128,9 +133,9 @@ export class EnvironmentSystem {
         x,
         y,
         z,
-        scaleX: rng.range(0.6, 1.9),
-        scaleY: rng.range(0.4, 1.3),
-        scaleZ: rng.range(0.6, 1.9),
+        scaleX: biome === 'desert' ? rng.range(1.1, 2.5) : rng.range(0.6, 1.9),
+        scaleY: biome === 'desert' ? rng.range(0.9, 2.2) : rng.range(0.4, 1.3),
+        scaleZ: biome === 'desert' ? rng.range(1.0, 2.4) : rng.range(0.6, 1.9),
         rotationY: rng.range(0, Math.PI * 2),
         biome,
         tint: rng.range(0.86, 1.14),
@@ -145,6 +150,7 @@ export class EnvironmentSystem {
       if (slope > 0.42) continue;
 
       const y = terrain.getHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.18) continue;
       const biome = terrain.getBiomeAt(x, z, y);
       const def = BIOME_DEFINITIONS[biome];
       const acceptProb = Math.min(1, def.grassDensity / 1.45);
@@ -215,6 +221,7 @@ export class EnvironmentSystem {
       if (this.tooCloseToList(this.ecosystemTrees, x, z, 2.2)) continue;
 
       const y = terrain.getHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.22) continue;
       const biome = terrain.getBiomeAt(x, z, y);
       const def = BIOME_DEFINITIONS[biome];
       const fertilityAccept = Math.max(0.22, Math.min(1, def.plantDensity / 1.35));

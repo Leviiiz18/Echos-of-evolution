@@ -6,6 +6,11 @@ import {
 } from '../entities/SpeciesCatalog';
 import type { EscapeStyle } from '../types/organism';
 import type { BiomeId } from '../types/world';
+import {
+  createFounderBrain,
+  crossoverBrains,
+  mutateBrain,
+} from './NeuralBrain';
 
 export interface Genome {
   speciesKind: SpeciesKind;
@@ -16,6 +21,7 @@ export interface Genome {
   reproDriveGene: number;
   coatHueShift: number;
   escapeStyle: EscapeStyle;
+  brainWeights: Float32Array;
 }
 
 export interface ExpressedPhenotype {
@@ -91,6 +97,7 @@ export function createFounderGenome(
     reproDriveGene: rng.range(0.92, 1.08),
     coatHueShift: rng.range(-0.07, 0.07),
     escapeStyle: pickInitialEscapeStyle(biome, rng),
+    brainWeights: createFounderBrain(type, rng),
   };
 }
 
@@ -118,6 +125,7 @@ export function crossoverGenomes(
     reproDriveGene: pickOrBlend(a.reproDriveGene, b.reproDriveGene),
     coatHueShift: pickOrBlend(a.coatHueShift, b.coatHueShift),
     escapeStyle: rng.next() < 0.5 ? a.escapeStyle : b.escapeStyle,
+    brainWeights: crossoverBrains(a.brainWeights, b.brainWeights, rng),
   };
 }
 
@@ -150,6 +158,9 @@ export function mutateGenome(
     escapeStyle = ALL_ESCAPE_STYLES[rng.int(0, ALL_ESCAPE_STYLES.length - 1)];
   }
 
+  const brainMut = mutateBrain(genome.brainWeights, rng);
+  mutationsApplied += brainMut.mutationsApplied;
+
   return {
     genome: {
       speciesKind: genome.speciesKind,
@@ -170,6 +181,7 @@ export function mutateGenome(
         0.05
       ),
       escapeStyle,
+      brainWeights: brainMut.weights,
     },
     mutationsApplied,
   };

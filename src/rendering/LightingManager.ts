@@ -12,6 +12,7 @@ function lerp(a: number, b: number, t: number): number {
  */
 export class LightingManager {
   readonly sunLight: THREE.DirectionalLight;
+  readonly rimLight: THREE.DirectionalLight;
   readonly hemiLight: THREE.HemisphereLight;
   private readonly fog: THREE.FogExp2;
   private readonly bgColor = new THREE.Color();
@@ -41,6 +42,11 @@ export class LightingManager {
 
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
+
+    // Subtle shadowless opposite bounce/rim fill light for 3D silhouette depth
+    this.rimLight = new THREE.DirectionalLight(0x9bc4f2, 0.32);
+    scene.add(this.rimLight);
+    scene.add(this.rimLight.target);
   }
 
   applyAtmosphere(
@@ -62,6 +68,21 @@ export class LightingManager {
       state.sunDir[1] * distance,
       snapZ + state.sunDir[2] * distance
     );
+
+    this.rimLight.target.position.set(snapX, 0, snapZ);
+    this.rimLight.target.updateMatrixWorld();
+    this.rimLight.position.set(
+      snapX - state.sunDir[0] * 90,
+      38,
+      snapZ - state.sunDir[2] * 90
+    );
+    this.rimLight.color.setRGB(
+      lerp(state.hemiSkyColor[0], state.sunColor[0], 0.35),
+      lerp(state.hemiSkyColor[1], state.sunColor[1], 0.35),
+      lerp(state.hemiSkyColor[2], state.sunColor[2], 0.35)
+    );
+    this.rimLight.intensity =
+      (0.14 + 0.3 * state.dayFactor) * weather.hemiMultiplier;
 
     const flash = weather.lightningFlash;
     this.sunLight.color.setRGB(

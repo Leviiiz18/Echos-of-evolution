@@ -80,19 +80,27 @@ export interface CreatureEntity extends SpatialItem {
   territoryZ: number;
   escapeStyle: EscapeStyle;
   escapeDirSign: number;
-  // Phase 2: Genetics & Reproduction
+  // Phase 2 & 3: Genetics, Reproduction & Lineages
   speciesKind: SpeciesKind;
   speciesName: string;
   genome: Genome;
   generation: number;
+  lineageId: number;
   parentIds: [number, number] | null;
   offspringCount: number;
   reproCooldown: number;
   reproThresholdRatio: number;
   maturityAge: number;
+  maxLifespan: number;
   growthScale: number;
   fitness: number;
   deathCause: string | null;
+  // Phase 4: Neural brain outputs & decision label
+  brainDecision: string;
+  brainExplore: number;
+  brainForage: number;
+  brainCaution: number;
+  brainEffort: number;
 }
 
 export interface TreeObstacle extends SpatialItem {

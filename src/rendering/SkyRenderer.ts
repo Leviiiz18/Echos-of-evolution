@@ -218,9 +218,10 @@ export class SkyRenderer {
     const visibility = Math.max(0, 1 - weather.skyTintWeight * 0.92);
     this.skyUniforms.uSunStrength.value = dayNight.dayFactor * visibility;
 
-    // Position Sun & Halo
+    // Position Sun & Halo with smooth horizon fade
     const orbitDist = 420;
-    const sunVisible = rawSunY > -0.12 && visibility > 0.05;
+    const sunHorizonFade = Math.max(0, Math.min(1, (rawSunY + 0.14) / 0.24));
+    const sunVisible = sunHorizonFade > 0.01 && visibility > 0.02;
     this.sunMesh.visible = sunVisible;
     this.sunHaloMesh.visible = sunVisible;
     if (sunVisible) {
@@ -236,13 +237,14 @@ export class SkyRenderer {
         dayNight.sunColor[1],
         dayNight.sunColor[2]
       );
-      sunMat.opacity = Math.min(1, visibility * 1.15);
+      sunMat.opacity = Math.min(1, visibility * 1.15) * sunHorizonFade;
       (this.sunHaloMesh.material as THREE.MeshBasicMaterial).opacity =
-        0.3 * visibility * dayNight.dayFactor;
+        0.34 * visibility * sunHorizonFade;
     }
 
-    // Position Moon opposite the sun
-    const moonVisible = -rawSunY > -0.08 && visibility > 0.05;
+    // Position Moon opposite the sun with smooth horizon fade
+    const moonHorizonFade = Math.max(0, Math.min(1, (-rawSunY + 0.1) / 0.24));
+    const moonVisible = moonHorizonFade > 0.01 && visibility > 0.02;
     this.moonMesh.visible = moonVisible;
     if (moonVisible) {
       this.moonMesh.position.set(
@@ -251,7 +253,7 @@ export class SkyRenderer {
         focusZ - sz * orbitDist
       );
       (this.moonMesh.material as THREE.MeshBasicMaterial).opacity =
-        0.88 * dayNight.nightFactor * visibility + 0.12 * visibility;
+        (0.88 * dayNight.nightFactor + 0.12) * visibility * moonHorizonFade;
     }
 
     // Drift clouds with real wind vector

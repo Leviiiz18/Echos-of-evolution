@@ -55,6 +55,7 @@ export class ReproductionSystem {
     if (!mateMatch) return null;
 
     creature.state = 'mate';
+    creature.brainDecision = 'Seek Mate';
     creature.targetId = mateMatch.item.id;
     return {
       desiredHeading: Math.atan2(
@@ -141,9 +142,14 @@ export class ReproductionSystem {
       const midX = (parentA.x + parentB.x) * 0.5 + rng.range(-1.2, 1.2);
       const midZ = (parentA.z + parentB.z) * 0.5 + rng.range(-1.2, 1.2);
       const generation = Math.max(parentA.generation, parentB.generation) + 1;
+      const lineageId =
+        childGenome.speciesKind === parentA.speciesKind
+          ? parentA.lineageId
+          : parentB.lineageId;
       const offspringOpts = {
         genome: childGenome,
         generation,
+        lineageId,
         parentIds: [parentA.id, parentB.id] as [number, number],
       };
 

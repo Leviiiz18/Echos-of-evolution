@@ -196,9 +196,10 @@ export class WeatherRenderer {
     }
 
     // Rain / Thunderstorm
-    if (mods.rainIntensity > 0.02) {
+    if (mods.rainIntensity > 0.008) {
+      const fade = Math.pow(mods.rainIntensity, 1.35);
       this.rainLines.visible = true;
-      this.rainMat.opacity = Math.min(0.75, mods.rainIntensity * 0.72);
+      this.rainMat.opacity = Math.min(0.75, fade * 0.72);
 
       const posAttr = this.rainLines.geometry.attributes
         .position as THREE.BufferAttribute;
@@ -211,8 +212,8 @@ export class WeatherRenderer {
       const streakDz = windVz * 0.042;
 
       const activeCount = Math.max(
-        350,
-        Math.floor(RAIN_COUNT * Math.min(1, mods.rainIntensity * 1.1))
+        40,
+        Math.floor(RAIN_COUNT * Math.min(1, fade * 1.15))
       );
       this.rainLines.geometry.setDrawRange(0, activeCount * 2);
 
@@ -240,10 +241,11 @@ export class WeatherRenderer {
     }
 
     // Snow / Blizzard
-    if (mods.snowIntensity > 0.02) {
+    if (mods.snowIntensity > 0.008) {
+      const fade = Math.pow(mods.snowIntensity, 1.35);
       this.snowPoints.visible = true;
-      this.snowMat.opacity = Math.min(0.92, mods.snowIntensity * 0.88);
-      this.snowMat.size = 1.05 + mods.snowIntensity * 0.5;
+      this.snowMat.opacity = Math.min(0.92, fade * 0.88);
+      this.snowMat.size = 1.0 + mods.snowIntensity * 0.55;
 
       const posAttr = this.snowPoints.geometry.attributes
         .position as THREE.BufferAttribute;
@@ -252,8 +254,8 @@ export class WeatherRenderer {
       const windVz = mods.windZ * (6 + mods.snowIntensity * 11);
 
       const activeCount = Math.max(
-        450,
-        Math.floor(SNOW_COUNT * Math.min(1, mods.snowIntensity * 1.1))
+        60,
+        Math.floor(SNOW_COUNT * Math.min(1, fade * 1.15))
       );
       this.snowPoints.geometry.setDrawRange(0, activeCount);
 
@@ -285,9 +287,10 @@ export class WeatherRenderer {
     }
 
     // Sandstorm
-    if (mods.sandIntensity > 0.02) {
+    if (mods.sandIntensity > 0.008) {
+      const fade = Math.pow(mods.sandIntensity, 1.35);
       this.sandPoints.visible = true;
-      this.sandMat.opacity = Math.min(0.8, mods.sandIntensity * 0.74);
+      this.sandMat.opacity = Math.min(0.8, fade * 0.74);
 
       const posAttr = this.sandPoints.geometry.attributes
         .position as THREE.BufferAttribute;
@@ -297,8 +300,8 @@ export class WeatherRenderer {
       const sandCenterY = focusY + sandSpanY * 0.35;
 
       const activeCount = Math.max(
-        500,
-        Math.floor(SAND_COUNT * Math.min(1, mods.sandIntensity * 1.1))
+        60,
+        Math.floor(SAND_COUNT * Math.min(1, fade * 1.15))
       );
       this.sandPoints.geometry.setDrawRange(0, activeCount);
 

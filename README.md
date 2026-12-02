@@ -3,30 +3,39 @@
 A browser-based 3D artificial-life ecosystem simulation and survival game built with **Three.js**, **React**, **TypeScript**, and **Vite**.
 
 ## Current Phase
-**Phase 2 — Genetic System and Reproduction**
+**Phase 4 — Intelligent Organisms (Lightweight Neural-Network Decision Making)**
 
 ---
 
-## Implemented Features (Phases 1 & 2)
+## Implemented Features (Phases 1–4)
 
-### Endless Open World, Biomes & Atmosphere
-- **Endless Procedural Terrain (`TerrainGenerator`, `TerrainMesh`):** Streams a `9×9` grid of `64×64` terrain chunks (`576×576` visible units around the camera) with seamless analytical normals across **8 IRL Biomes** (*Arctic Tundra, Boreal Taiga, Alpine Peaks, Temperate Meadow, Temperate Forest, Tropical Rainforest, Savanna, Arid Desert*).
-- **Automatic Per-Session Random Seeds:** Every new session and **Reset** automatically rolls a fresh random world seed with different terrain relief, starting biome, climate-appropriate weather, and time of day.
-- **Sky, Sunshine, Clouds & Birds (`SkyRenderer`, `BirdFlockRenderer`):** Gradient atmospheric scattering sky dome with solar aureole, orbiting sun and moon discs, wind-drifting 3D cloud clusters, and `32` soaring/flapping birds across 5 flocks.
-- **Dynamic Weather & Wind Physics (`WeatherSystem`, `WeatherRenderer`, `WindShader`):** Biome-valid weather (*Clear, Overcast, Mist & Fog, Rain, Thunderstorm, Snowfall, Blizzard, Sandstorm*) driving 3D precipitation particles and GPU vertex-shader wind sway on grass, trees, and berry bushes.
-- **5-Minute Day/Night Cycle (`DayNightCycle`, `LightingManager`):** Smooth lighting, camera-following shadows, and night starfield.
+### Endless Open World, 3D Graphics & Atmosphere
+- **Endless Procedural Terrain & Valley Lakes (`TerrainGenerator`, `TerrainMesh`):** Streams a `9×9` grid of `64×64` high-resolution terrain chunks (`576×576` visible units around the camera) across **8 IRL Biomes** (*Arctic Tundra, Boreal Taiga, Alpine Peaks, Temperate Meadow, Temperate Forest, Tropical Rainforest, Savanna, Arid Desert*), with Simplex micro-detail shaders, layered cliff strata, snow sastrugi ripples, sand ripples, rain wetness sheen, and animated Fresnel valley lakes.
+- **Dense Forests, Crossed Grass & Rich Foliage (`VegetationRenderer`, `EnvironmentSystem`):** Multi-tiered conifer pines, dense woodlands, desert sandstone outcrops, wind-swaying 5-blade grass tufts (`WindShader`), and regenerating berry bushes.
+- **Sky, Sunshine, Rim Lighting & Birds (`SkyRenderer`, `LightingManager`, `BirdFlockRenderer`):** Gradient atmospheric scattering sky dome with solar aureole, smooth orbiting sun/moon transitions (zero horizon shadow snap), ground-bounce rim lighting, wind-drifting clouds, and `32` soaring/flapping birds across 5 flocks.
+- **Smooth Dynamic Weather & 5-Minute Day/Night Cycle (`WeatherSystem`, `WeatherRenderer`, `DayNightCycle`):** Real-time crossfading weather (*Clear, Overcast, Mist & Fog, Rain, Thunderstorm, Snowfall, Blizzard, Sandstorm*) with gradual particle fade-in and twilight curves.
+- **Automatic Per-Session Random Seeds:** Every new session and **Reset** rolls a fresh random world seed with varied biomes (forests, lakes, plains, and deserts within view), climate-appropriate weather, and time of day.
 
 ### Gameplay Modes & Controls
 - **Pre-Game Mode Selector:** Choose **Play as Observer** or **Play as Animal** before entering the world:
   - **Observer Mode:** Fly freely across biomes with `WASD` / Arrow keys (`Shift` fast glide) or mouse `OrbitControls`, inspect animals on hover, and open **Tools** (`Plant`, `+Herbivore`, `+Carnivore`, `Ping`, `Day/Night`, `Reset Cam`).
   - **Play as Animal (Random Assignment):** Fate assigns you a random living creature (`WASD` move, `Shift` sprint, `Space` Dash/Pounce). Breed with eligible mates to raise offspring.
   - **After Death (Legacy, Recap & Ghost Spectate):** View your **Life Ended** recap (*Cause of Death, Time Survived, Grazed/Kills, Offspring*), fly freely in **Ghost Mode (`WASD`)**, and **Continue as Offspring** (inheriting your evolved DNA into `G2 → G3 → ...`) or **Reincarnate Random**.
-- **Compact HUD & Combat Visibility:** Slim edge HUD strips, floating 3D encounter/hover nameplates, and **combat-only** 3D health bars that appear only during active hunting or fights.
+- **Sculpted 3D Animals & Compact HUD:** Distinct organic silhouettes per species (antlers, spear/lyre horns, tapir snouts, wolf hackles, lynx ear tufts & bobbed tails, panther tails), proximity/hover nameplates, and **combat-only** 3D health bars.
 
 ### Genetics & Reproduction (Phase 2)
 - **Heritable DNA (`Genome`):** Encodes `speedGene`, `sizeGene`, `visionGene`, `efficiencyGene`, `reproDriveGene`, `coatHueShift`, and `escapeStyle` with realistic metabolic trade-offs.
 - **Sexual Crossover & Mutations (`ReproductionSystem`):** Mature, well-fed adults seek mates, invest `28%` energy, and spawn offspring with mixed parent DNA and bounded random mutations (`30%` per gene, `5%` escape style).
 - **Juvenile Growth & Live Telemetry:** Babies spawn at `0.58×` scale and grow to `1.0×` adult size; click **DNA** in the bottom bar for live generation, birth, mutation, and average trait readouts.
+
+### Natural Selection & Evolution (Phase 3)
+- **Environmental Selection Pressure & Senescence (`MetabolismSystem`):** Cold temperatures (`< 10°C`) favor larger, heat-conserving `sizeGene`; hot climates (`> 27°C`) penalize bulky sprinting; severe storms increase metabolic cost; and natural senescence (`Old Age`) drives generational turnover.
+- **Evolution Analytics (`EvolutionTracker`, `EvolutionPanel`):** Click **Evolution** in the bottom bar for live **Genetic Diversity**, **Generation Drift (`G1 → Latest`)**, **Trait Frequency Distributions**, **8-Species Differentiation & Top Lineages**, and the **Extinction Log**.
+
+### Intelligent Organisms & Neuroevolution (Phase 4)
+- **Evolving Neural Brains (`NeuralBrain`, `Genome`):** Every organism carries an `8 → 6 → 4` feedforward neural network (`82` synapses) whose weights cross over during reproduction and mutate across generations.
+- **Sensory Decisions (`InteractionSystem`):** Creatures weigh live *Hunger, Energy, Health, Threat, Food/Prey, Mate, Climate Stress,* and *Herd/Pack Allies* to adapt evasion caution, foraging urgency, sprint effort, energy conservation, and pack chases.
+- **Live Brain Inspector:** Open **Evolution → Brains** for population synaptic trends and active decisions, or hover any animal in 3D to see its real-time neural decision (`Forage Food`, `Evasive Flee`, `Pack Hunt`, `Conserve Energy`, `Seek Mate`).
 
 ---
 

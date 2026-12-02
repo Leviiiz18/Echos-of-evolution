@@ -190,6 +190,22 @@ export class WeatherSystem {
 
   private windAngle = 0.65;
   private nextLightningTimer = 5.0;
+  private visualMods: AtmosphereModifiers = {
+    skyTint: [...WEATHER_PROFILES.clear.skyTint],
+    skyTintWeight: WEATHER_PROFILES.clear.skyTintWeight,
+    fogTint: [...WEATHER_PROFILES.clear.fogTint],
+    fogTintWeight: WEATHER_PROFILES.clear.fogTintWeight,
+    sunMultiplier: WEATHER_PROFILES.clear.sunMultiplier,
+    hemiMultiplier: WEATHER_PROFILES.clear.hemiMultiplier,
+    fogDensity: WEATHER_PROFILES.clear.fogDensity,
+    rainIntensity: 0,
+    snowIntensity: 0,
+    sandIntensity: 0,
+    windX: Math.cos(0.65) * WEATHER_PROFILES.clear.windStrength,
+    windZ: Math.sin(0.65) * WEATHER_PROFILES.clear.windStrength,
+    starVisibility: 1,
+    lightningFlash: 0,
+  };
 
   reset(biome: BiomeId, rng: SeededRandom): void {
     this.auto = true;
@@ -197,10 +213,28 @@ export class WeatherSystem {
     this.current = initialWeather;
     this.target = initialWeather;
     this.transition = 1;
-    this.remainingSeconds = rng.range(24, 52);
+    this.remainingSeconds = rng.range(42, 78);
     this.lightningFlash = 0;
     this.nextLightningTimer = rng.range(3.0, 8.0);
     this.windAngle = rng.range(0, Math.PI * 2);
+
+    const p = WEATHER_PROFILES[initialWeather];
+    this.visualMods = {
+      skyTint: [...p.skyTint],
+      skyTintWeight: p.skyTintWeight,
+      fogTint: [...p.fogTint],
+      fogTintWeight: p.fogTintWeight,
+      sunMultiplier: p.sunMultiplier,
+      hemiMultiplier: p.hemiMultiplier,
+      fogDensity: p.fogDensity,
+      rainIntensity: p.rainIntensity,
+      snowIntensity: p.snowIntensity,
+      sandIntensity: p.sandIntensity,
+      windX: Math.cos(this.windAngle) * p.windStrength,
+      windZ: Math.sin(this.windAngle) * p.windStrength,
+      starVisibility: p.starVisibility,
+      lightningFlash: 0,
+    };
   }
 
   setAuto(auto: boolean): void {
@@ -254,16 +288,37 @@ export class WeatherSystem {
   }
 
   /**
-   * Advances smooth crossfade even when simulation time is paused, so
-   * panning across biomes visually adapts weather cleanly.
+   * Advances smooth atmospheric crossfade using wall-clock frame delta so
+   * fog, sky, wind, and precipitation ease gently without abrupt snaps.
    */
   advanceVisualTransition(dt: number): void {
+    const safeDt = Math.min(0.1, Math.max(0, dt));
     if (this.transition < 1) {
-      this.transition = Math.min(1, this.transition + dt * 0.35);
+      this.transition = Math.min(1, this.transition + safeDt * 0.14);
       if (this.transition >= 1) {
         this.current = this.target;
       }
     }
+
+    const goal = WEATHER_PROFILES[this.target];
+    const blend = 1 - Math.exp(-safeDt * 0.42);
+    const v = this.visualMods;
+    v.skyTint = lerp3(v.skyTint, goal.skyTint, blend);
+    v.skyTintWeight = lerp(v.skyTintWeight, goal.skyTintWeight, blend);
+    v.fogTint = lerp3(v.fogTint, goal.fogTint, blend);
+    v.fogTintWeight = lerp(v.fogTintWeight, goal.fogTintWeight, blend);
+    v.sunMultiplier = lerp(v.sunMultiplier, goal.sunMultiplier, blend);
+    v.hemiMultiplier = lerp(v.hemiMultiplier, goal.hemiMultiplier, blend);
+    v.fogDensity = lerp(v.fogDensity, goal.fogDensity, blend);
+    v.rainIntensity = lerp(v.rainIntensity, goal.rainIntensity, blend);
+    v.snowIntensity = lerp(v.snowIntensity, goal.snowIntensity, blend);
+    v.sandIntensity = lerp(v.sandIntensity, goal.sandIntensity, blend);
+    v.starVisibility = lerp(v.starVisibility, goal.starVisibility, blend);
+    const gx = Math.cos(this.windAngle) * goal.windStrength;
+    const gz = Math.sin(this.windAngle) * goal.windStrength;
+    v.windX = lerp(v.windX, gx, blend);
+    v.windZ = lerp(v.windZ, gz, blend);
+    v.lightningFlash = this.lightningFlash;
   }
 
   /**
@@ -273,9 +328,9 @@ export class WeatherSystem {
   update(dt: number, biome: BiomeId, rng: SeededRandom): void {
     this.ensureBiomeCompatibility(biome, rng);
 
-    // 2. Smooth crossfade over ~4.5 seconds
+    // 2. Smooth logical crossfade
     if (this.transition < 1) {
-      this.transition = Math.min(1, this.transition + dt * 0.24);
+      this.transition = Math.min(1, this.transition + Math.min(0.12, dt) * 0.16);
       if (this.transition >= 1) {
         this.current = this.target;
       }
@@ -291,8 +346,8 @@ export class WeatherSystem {
           this.target = next;
           this.transition = 0;
         }
-        this.remainingSeconds = rng.range(28, 56);
-        this.windAngle += rng.range(-0.7, 0.7);
+        this.remainingSeconds = rng.range(42, 78);
+        this.windAngle += rng.range(-0.6, 0.6);
       }
     }
 
@@ -330,25 +385,8 @@ export class WeatherSystem {
   }
 
   getAtmosphereModifiers(): AtmosphereModifiers {
-    const a = WEATHER_PROFILES[this.current];
-    const b = WEATHER_PROFILES[this.target];
-    const t = this.transition;
-
-    const windStrength = lerp(a.windStrength, b.windStrength, t);
     return {
-      skyTint: lerp3(a.skyTint, b.skyTint, t),
-      skyTintWeight: lerp(a.skyTintWeight, b.skyTintWeight, t),
-      fogTint: lerp3(a.fogTint, b.fogTint, t),
-      fogTintWeight: lerp(a.fogTintWeight, b.fogTintWeight, t),
-      sunMultiplier: lerp(a.sunMultiplier, b.sunMultiplier, t),
-      hemiMultiplier: lerp(a.hemiMultiplier, b.hemiMultiplier, t),
-      fogDensity: lerp(a.fogDensity, b.fogDensity, t),
-      rainIntensity: lerp(a.rainIntensity, b.rainIntensity, t),
-      snowIntensity: lerp(a.snowIntensity, b.snowIntensity, t),
-      sandIntensity: lerp(a.sandIntensity, b.sandIntensity, t),
-      windX: Math.cos(this.windAngle) * windStrength,
-      windZ: Math.sin(this.windAngle) * windStrength,
-      starVisibility: lerp(a.starVisibility, b.starVisibility, t),
+      ...this.visualMods,
       lightningFlash: this.lightningFlash,
     };
   }

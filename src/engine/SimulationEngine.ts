@@ -1,5 +1,6 @@
 import { OrganismFactory } from '../entities/OrganismFactory';
 import { SPECIES_PROFILES } from '../entities/SpeciesCatalog';
+import { EvolutionTracker } from '../genetics/EvolutionTracker';
 import { InteractionSystem } from '../systems/InteractionSystem';
 import { MetabolismSystem } from '../systems/MetabolismSystem';
 import { MovementSystem } from '../systems/MovementSystem';
@@ -37,17 +38,17 @@ export function generateRandomSeed(): number {
 export const DEFAULT_SIM_CONFIG: SimConfig = {
   seed: 0,
   chunkSize: 64,
-  chunkSegments: 24,
+  chunkSegments: 36,
   viewChunkRadius: 4,
   ecosystemRadius: 210,
-  maxHeight: 16,
+  maxHeight: 20,
   initialPlants: 420,
   plantRegrowDelay: 10,
   initialHerbivores: 56,
   initialCarnivores: 10,
-  treesPerChunk: 14,
-  rocksPerChunk: 10,
-  grassPerChunk: 160,
+  treesPerChunk: 38,
+  rocksPerChunk: 14,
+  grassPerChunk: 240,
   dayDurationSeconds: 300, // 5-minute full day/night cycle at 1x speed
   enableDayNight: true,
 };
@@ -87,6 +88,7 @@ export class SimulationEngine {
   private readonly movementSystem = new MovementSystem();
   private readonly metabolismSystem = new MetabolismSystem();
   private readonly reproductionSystem = new ReproductionSystem();
+  private readonly evolutionTracker = new EvolutionTracker();
 
   private plantGrid!: SpatialGrid<PlantEntity>;
   private herbivoreGrid!: SpatialGrid<CreatureEntity>;
@@ -466,7 +468,7 @@ export class SimulationEngine {
     const possessedEntity = this.getPossessedEntity();
     let nearbyAnimal: NearbyAnimalInfo | null = null;
     if (possessedEntity && possessedEntity.alive) {
-      let bestDistSq = 36 * 36;
+      let bestDistSq = 14 * 14;
       let nearest: CreatureEntity | null = null;
       for (let i = 0; i < this.herbivores.length; i++) {
         const h = this.herbivores[i];
@@ -514,6 +516,10 @@ export class SimulationEngine {
             health: hoveredEntity.health,
             maxHealth: hoveredEntity.maxHealth,
             badgeColor: SPECIES_PROFILES[hoveredEntity.speciesKind].badgeColor,
+            brainDecision: hoveredEntity.brainDecision,
+            brainForage: hoveredEntity.brainForage,
+            brainCaution: hoveredEntity.brainCaution,
+            brainEffort: hoveredEntity.brainEffort,
           }
         : null;
 
@@ -556,6 +562,7 @@ export class SimulationEngine {
           escapeStyle: possessedEntity.escapeStyle,
           dashActive: possessedEntity.dashTimer > 0,
           dashCooldown: possessedEntity.dashCooldown,
+          brainDecision: possessedEntity.brainDecision,
         }
       : null;
 
@@ -566,6 +573,16 @@ export class SimulationEngine {
       this.dayNight.timeOfDay,
       activeWeather
     );
+    const evolution =
+      this.evolutionTracker.getCachedReport() ??
+      this.evolutionTracker.sample(
+        this.herbivores,
+        this.carnivores,
+        this.elapsedTime,
+        this.dayNight.dayNumber,
+        biome,
+        activeWeather
+      );
 
     return {
       status: this.status,
@@ -596,6 +613,7 @@ export class SimulationEngine {
       ecosystemAliveSeconds: this.ecosystemAliveSeconds,
       ecosystemExtinct: this.ecosystemExtinct,
       genetics,
+      evolution,
     };
   }
 
@@ -673,6 +691,22 @@ export class SimulationEngine {
     this.totalBirths = 0;
     this.totalMutations = 0;
     this.maxGenerationObserved = 1;
+    this.evolutionTracker.reset(this.herbivores, this.carnivores);
+    const initWeather = this.weather.getActiveWeather();
+    const initBiome = this.terrain.getBiomeInfoAt(
+      0,
+      0,
+      this.dayNight.timeOfDay,
+      initWeather
+    );
+    this.evolutionTracker.sample(
+      this.herbivores,
+      this.carnivores,
+      0,
+      this.dayNight.dayNumber,
+      initBiome,
+      initWeather
+    );
     this.worldVersion += 1;
   }
 
@@ -724,14 +758,34 @@ export class SimulationEngine {
       }
     }
 
-    // 2. Evaluate decisions + movement
+    // 2. Evaluate neural decisions + movement
     const counters = { eatenPlants: 0, preyCaught: 0, playerScored: 0 };
     const weatherSpeedMult = this.weather.getCreatureSpeedMultiplier();
+    const activeWeatherNow = this.weather.getActiveWeather();
+    const focalBiomeNow = this.terrain.getBiomeInfoAt(
+      this.focusX,
+      this.focusZ,
+      this.dayNight.timeOfDay,
+      activeWeatherNow
+    );
+    const stormSeverity =
+      activeWeatherNow === 'blizzard' ||
+      activeWeatherNow === 'sandstorm' ||
+      activeWeatherNow === 'thunderstorm'
+        ? 0.45
+        : activeWeatherNow === 'rain' || activeWeatherNow === 'snow'
+          ? 0.2
+          : 0;
+    const tempDeviation = Math.min(1, Math.abs(focalBiomeNow.temperatureC - 18) / 28);
+    const envCue = {
+      climateStress: Math.min(1, tempDeviation * 0.65 + stormSeverity),
+    };
 
     for (let i = 0; i < this.herbivores.length; i++) {
       const h = this.herbivores[i];
       if (!h.alive) continue;
       if (h.playerControlled) {
+        h.brainDecision = 'Manual Control';
         this.movementSystem.stepPlayerCreature(
           h,
           this.playerInput,
@@ -752,11 +806,13 @@ export class SimulationEngine {
         let intent = this.interactionSystem.evaluateHerbivore(
           h,
           this.plantGrid,
+          this.herbivoreGrid,
           this.carnivoreGrid,
           this.activePing,
           this.rng,
           dt,
-          counters
+          counters,
+          envCue
         );
         if (h.state === 'wander') {
           const mateIntent = this.reproductionSystem.findMateIntent(
@@ -780,6 +836,7 @@ export class SimulationEngine {
       const c = this.carnivores[i];
       if (!c.alive) continue;
       if (c.playerControlled) {
+        c.brainDecision = 'Manual Control';
         this.movementSystem.stepPlayerCreature(
           c,
           this.playerInput,
@@ -803,7 +860,8 @@ export class SimulationEngine {
           this.carnivoreGrid,
           this.rng,
           dt,
-          counters
+          counters,
+          envCue
         );
         if (c.state === 'wander') {
           const mateIntent = this.reproductionSystem.findMateIntent(
@@ -827,9 +885,25 @@ export class SimulationEngine {
     this.totalPreyCaught += counters.preyCaught;
     this.playerScore += counters.playerScored;
 
-    // 3. Metabolism & starvation
-    this.starvedCount += this.metabolismSystem.step(this.herbivores, dt);
-    this.starvedCount += this.metabolismSystem.step(this.carnivores, dt);
+    // 3. Metabolism, environmental selection pressure, senescence & starvation
+    const activeWeather = this.weather.getActiveWeather();
+    const envSelection = {
+      terrain: this.terrain,
+      activeWeather,
+      timeOfDay: this.dayNight.timeOfDay,
+    };
+    const herbMetab = this.metabolismSystem.step(
+      this.herbivores,
+      dt,
+      envSelection
+    );
+    const carnMetab = this.metabolismSystem.step(
+      this.carnivores,
+      dt,
+      envSelection
+    );
+    this.starvedCount += herbMetab.starved;
+    this.starvedCount += carnMetab.starved;
 
     // 3b. Biological Reproduction (crossover + bounded mutation)
     const herbRepro = this.reproductionSystem.stepSpeciesReproduction(
@@ -850,6 +924,31 @@ export class SimulationEngine {
     );
     this.totalBirths += herbRepro.births + carnRepro.births;
     this.totalMutations += herbRepro.mutations + carnRepro.mutations;
+
+    if (
+      this.tickCount % 15 === 0 ||
+      herbRepro.births > 0 ||
+      carnRepro.births > 0 ||
+      herbMetab.starved > 0 ||
+      herbMetab.oldAge > 0 ||
+      carnMetab.starved > 0 ||
+      carnMetab.oldAge > 0
+    ) {
+      const focalBiomeInfo = this.terrain.getBiomeInfoAt(
+        this.focusX,
+        this.focusZ,
+        this.dayNight.timeOfDay,
+        activeWeather
+      );
+      this.evolutionTracker.sample(
+        this.herbivores,
+        this.carnivores,
+        this.elapsedTime,
+        this.dayNight.dayNumber,
+        focalBiomeInfo,
+        activeWeather
+      );
+    }
 
     if (this.herbivores.length - aliveHerbivores > 45) {
       this.herbivores = this.herbivores.filter(

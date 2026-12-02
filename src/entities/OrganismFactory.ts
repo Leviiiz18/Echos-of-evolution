@@ -5,12 +5,13 @@ import {
   type Genome,
 } from '../genetics/Genome';
 import type { CreatureEntity } from '../types/organism';
-import type { TerrainGenerator } from '../world/TerrainGenerator';
+import { WATER_LEVEL, type TerrainGenerator } from '../world/TerrainGenerator';
 import { SPECIES_PROFILES } from './SpeciesCatalog';
 
 export interface OffspringOptions {
   genome: Genome;
   generation: number;
+  lineageId: number;
   parentIds: [number, number];
 }
 
@@ -74,6 +75,9 @@ export class OrganismFactory {
     const speciesProfile = SPECIES_PROFILES[genome.speciesKind];
     const isOffspring = Boolean(offspring);
     const maturityAge = type === 'herbivore' ? 16 : 22;
+    const baseLifespan = type === 'herbivore' ? 165 : 215;
+    const maxLifespan = Math.round(baseLifespan * Math.pow(genome.sizeGene, 0.35));
+    const id = this.nextCreatureId++;
 
     const turnRate =
       type === 'herbivore'
@@ -95,7 +99,7 @@ export class OrganismFactory {
         : rng.range(0.76, 0.92);
 
     return {
-      id: this.nextCreatureId++,
+      id,
       type,
       x: pos.x,
       y: pos.y,
@@ -146,14 +150,21 @@ export class OrganismFactory {
       speciesName: speciesProfile.name,
       genome,
       generation: offspring?.generation ?? 1,
+      lineageId: offspring?.lineageId ?? id,
       parentIds: offspring?.parentIds ?? null,
       offspringCount: 0,
       reproCooldown: isOffspring ? maturityAge : rng.range(4, 12),
       reproThresholdRatio: pheno.reproThresholdRatio,
       maturityAge,
+      maxLifespan,
       growthScale: isOffspring ? 0.58 : 1.0,
       fitness: 0,
       deathCause: null,
+      brainDecision: 'Explore',
+      brainExplore: 0,
+      brainForage: 0,
+      brainCaution: 0,
+      brainEffort: 0,
     };
   }
 
@@ -211,7 +222,7 @@ export class OrganismFactory {
       const z = Math.sin(angle) * r;
       const y = terrain.getHeightAt(x, z);
       const slope = terrain.getSlopeAt(x, z);
-      if (slope < 0.38) {
+      if (slope < 0.38 && y >= WATER_LEVEL + 0.25) {
         return { x, y, z };
       }
     }

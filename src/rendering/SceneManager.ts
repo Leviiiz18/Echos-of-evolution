@@ -100,6 +100,7 @@ export class SceneManager {
     this.scene.add(this.skyRenderer.group);
     this.scene.add(this.birdRenderer.group);
     this.scene.add(this.terrainMesh.group);
+    this.scene.add(this.terrainMesh.waterGroup);
     this.scene.add(this.vegetationRenderer.group);
     this.scene.add(this.organismRenderer.group);
     this.scene.add(this.weatherRenderer.group);
@@ -241,14 +242,21 @@ export class SceneManager {
     );
 
     // Update dynamic lighting, weather particles, plants, creatures, and ping beacon
-    if (this.engine.getStatus() !== 'running') {
-      this.engine.weather.advanceVisualTransition(dt);
-    }
+    this.engine.weather.advanceVisualTransition(dt);
     const dayNightState = this.engine.dayNight.evaluate();
     const weatherMods = this.engine.weather.getAtmosphereModifiers();
     this.lighting.applyAtmosphere(dayNightState, weatherMods, tx, tz);
     const weatherDt =
       this.engine.getStatus() === 'running' ? dt * this.engine.getSpeed() : dt;
+    this.terrainMesh.updateAtmosphere(
+      weatherDt,
+      tx,
+      tz,
+      dayNightState,
+      weatherMods,
+      this.lighting.getFogColor(),
+      weatherMods.fogDensity
+    );
     this.skyRenderer.update(
       weatherDt,
       tx,

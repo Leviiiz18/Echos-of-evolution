@@ -1,5 +1,10 @@
 import type { SeededRandom } from '../engine/Random';
 import type { SpatialGrid } from '../engine/SpatialGrid';
+import {
+  BRAIN_INPUT_COUNT,
+  evaluateBrain,
+  type BrainEvaluation,
+} from '../genetics/NeuralBrain';
 import type { CreatureEntity, PlantEntity } from '../types/organism';
 import type { PingBeacon } from '../types/simulation';
 
@@ -14,23 +19,43 @@ export interface SteeringIntent {
   targetSpeed: number;
 }
 
+export interface NeuralEnvCue {
+  climateStress: number; // 0..1
+}
+
+const DEFAULT_ENV_CUE: NeuralEnvCue = { climateStress: 0.1 };
 const GRAZE_DURATION_SECONDS = 2.2;
 
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
 /**
- * Evaluates sensory queries, timed grazing, pack hunting, multi-bite combat,
- * injury slow-down, and angle-based escape mechanics.
+ * Evaluates sensory queries, 8->6->4 evolving neural network decisions,
+ * timed grazing, pack hunting, multi-bite combat, injury slow-down, and
+ * angle-based escape mechanics.
  */
 export class InteractionSystem {
   private readonly nearbyPackmates: CreatureEntity[] = [];
+  private readonly nearbyHerds: CreatureEntity[] = [];
+  private readonly sensoryScratch = new Float32Array(BRAIN_INPUT_COUNT);
+  private readonly brainOut: BrainEvaluation = {
+    explore: 0,
+    forage: 0,
+    caution: 0,
+    effort: 0,
+  };
 
   evaluateHerbivore(
     herbivore: CreatureEntity,
     plantGrid: SpatialGrid<PlantEntity>,
+    herbivoreGrid: SpatialGrid<CreatureEntity>,
     carnivoreGrid: SpatialGrid<CreatureEntity>,
     ping: PingBeacon | null,
     rng: SeededRandom,
     dt: number,
-    counters: InteractionCounters
+    counters: InteractionCounters,
+    envCue: NeuralEnvCue = DEFAULT_ENV_CUE
   ): SteeringIntent {
     if (herbivore.dashTimer > 0) {
       herbivore.dashTimer = Math.max(0, herbivore.dashTimer - dt);
@@ -51,16 +76,65 @@ export class InteractionSystem {
       );
     }
 
-    // 1. Threat check: flee nearest alive carnivore in vision range
+    // 1. Sensory queries for neural brain
     const nearestThreat = carnivoreGrid.findNearest(
       herbivore.x,
       herbivore.z,
       herbivore.visionRange,
       (c) => c.alive
     );
+    const nearestPlant = plantGrid.findNearest(
+      herbivore.x,
+      herbivore.z,
+      herbivore.visionRange,
+      (p) => p.available
+    );
+    herbivoreGrid.queryRadius(herbivore.x, herbivore.z, 24, this.nearbyHerds);
 
-    if (nearestThreat) {
-      // Interrupt grazing immediately when a predator approaches
+    let herdAllies = 0;
+    let mateNearScore = 0;
+    for (let i = 0; i < this.nearbyHerds.length; i++) {
+      const other = this.nearbyHerds[i];
+      if (!other.alive || other.id === herbivore.id) continue;
+      herdAllies++;
+      if (other.age >= other.maturityAge && other.reproCooldown <= 0) {
+        mateNearScore = 0.85;
+      }
+    }
+
+    const hungerNorm = clamp(herbivore.hunger / 100, 0, 1);
+    const energyNorm = clamp(herbivore.energy / herbivore.maxEnergy, 0, 1);
+    const threatDistRatio = nearestThreat
+      ? Math.sqrt(nearestThreat.distanceSq) / Math.max(1, herbivore.visionRange)
+      : 1;
+    const foodProx = nearestPlant
+      ? 1 - Math.sqrt(nearestPlant.distanceSq) / Math.max(1, herbivore.visionRange)
+      : 0;
+
+    this.sensoryScratch[0] = hungerNorm;
+    this.sensoryScratch[1] = energyNorm;
+    this.sensoryScratch[2] = clamp(herbivore.health / herbivore.maxHealth, 0, 1);
+    this.sensoryScratch[3] = nearestThreat ? clamp(1 - threatDistRatio, 0, 1) : 0;
+    this.sensoryScratch[4] = clamp(foodProx, 0, 1);
+    this.sensoryScratch[5] = mateNearScore;
+    this.sensoryScratch[6] = clamp(envCue.climateStress, 0, 1);
+    this.sensoryScratch[7] = Math.min(1, herdAllies / 5);
+
+    evaluateBrain(herbivore.genome.brainWeights, this.sensoryScratch, this.brainOut);
+    herbivore.brainExplore = this.brainOut.explore;
+    herbivore.brainForage = this.brainOut.forage;
+    herbivore.brainCaution = this.brainOut.caution;
+    herbivore.brainEffort = this.brainOut.effort;
+
+    const boldHungryHoldout =
+      nearestThreat !== null &&
+      threatDistRatio > 0.68 &&
+      hungerNorm > 0.72 &&
+      this.brainOut.caution < -0.18 &&
+      this.brainOut.forage > 0.2;
+
+    if (nearestThreat && !boldHungryHoldout) {
+      // Interrupt grazing immediately when predator threat triggers neural flee
       herbivore.grazingProgress = 0;
       herbivore.grazingPlantId = null;
 
@@ -74,13 +148,14 @@ export class InteractionSystem {
       // If recently bitten/damaged, walk very slowly while injured before resuming run
       if (herbivore.injuredTimer > 0) {
         herbivore.dashTimer = 0;
+        herbivore.brainDecision = 'Injured Limp';
         return {
           desiredHeading: awayHeading,
           targetSpeed: herbivore.maxSpeed * 0.42,
         };
       }
 
-      // Angle-aware escape: cut perpendicularly away from the hunter's heading
+      // Angle-aware escape modulated by evolved caution & effort genes/synapses
       const threatDirX = Math.sin(threat.heading);
       const threatDirZ = Math.cos(threat.heading);
       const cross = threatDirX * awayZ - threatDirZ * awayX;
@@ -89,12 +164,15 @@ export class InteractionSystem {
       const distSq = nearestThreat.distanceSq;
       const threatDashing = threat.dashTimer > 0;
       const hasStamina = herbivore.energy > herbivore.maxEnergy * 0.2;
+      const cautionDistMult = clamp(1 + this.brainOut.caution * 0.24, 0.78, 1.3);
+      const cutBias = clamp(1 + this.brainOut.caution * 0.18, 0.82, 1.24);
+      const effortBoost = clamp(0.94 + this.brainOut.effort * 0.14, 0.84, 1.14);
 
       let escapeHeading = awayHeading;
-      let speedMult = hasStamina ? 1.02 : 0.92;
+      let speedMult = (hasStamina ? 1.02 : 0.92) * effortBoost;
 
       if (herbivore.escapeStyle === 'swift_dash') {
-        const triggerDist = threatDashing ? 14.5 : 11.5;
+        const triggerDist = (threatDashing ? 14.5 : 11.5) * cautionDistMult;
         if (
           distSq <= triggerDist * triggerDist &&
           herbivore.dashTimer <= 0 &&
@@ -107,14 +185,15 @@ export class InteractionSystem {
         }
 
         if (herbivore.dashTimer > 0) {
-          escapeHeading = awayHeading + herbivore.escapeDirSign * 0.95;
-          speedMult = 1.48;
+          escapeHeading = awayHeading + herbivore.escapeDirSign * 0.95 * cutBias;
+          speedMult = 1.48 * effortBoost;
         } else if (distSq < 15 * 15) {
-          escapeHeading = awayHeading + smartCutSign * 0.34;
+          escapeHeading = awayHeading + smartCutSign * 0.34 * cutBias;
         }
       } else if (herbivore.escapeStyle === 'zigzag_sprint') {
+        const triggerDist = 11.5 * cautionDistMult;
         if (
-          distSq <= 11.5 * 11.5 &&
+          distSq <= triggerDist * triggerDist &&
           herbivore.dashTimer <= 0 &&
           herbivore.dashCooldown <= 0 &&
           hasStamina
@@ -129,11 +208,12 @@ export class InteractionSystem {
             ? herbivore.escapeDirSign
             : phaseFlip * smartCutSign;
         escapeHeading =
-          awayHeading + cutSign * (herbivore.dashTimer > 0 ? 0.85 : 0.62);
-        speedMult = herbivore.dashTimer > 0 ? 1.38 : 1.04;
+          awayHeading + cutSign * (herbivore.dashTimer > 0 ? 0.85 : 0.62) * cutBias;
+        speedMult = (herbivore.dashTimer > 0 ? 1.38 : 1.04) * effortBoost;
       } else if (herbivore.escapeStyle === 'gallop_boost') {
+        const triggerDist = 17 * cautionDistMult;
         if (
-          distSq <= 17 * 17 &&
+          distSq <= triggerDist * triggerDist &&
           herbivore.dashTimer <= 0 &&
           herbivore.dashCooldown <= 0 &&
           hasStamina
@@ -146,11 +226,13 @@ export class InteractionSystem {
           awayHeading +
           (herbivore.dashTimer > 0
             ? smartCutSign * 0.32
-            : 0.14 * smartCutSign);
-        speedMult = herbivore.dashTimer > 0 ? 1.34 : 1.03;
+            : 0.14 * smartCutSign) *
+            cutBias;
+        speedMult = (herbivore.dashTimer > 0 ? 1.34 : 1.03) * effortBoost;
       } else {
+        const triggerDist = 12 * cautionDistMult;
         if (
-          distSq <= 12 * 12 &&
+          distSq <= triggerDist * triggerDist &&
           herbivore.dashTimer <= 0 &&
           herbivore.dashCooldown <= 0 &&
           hasStamina
@@ -163,56 +245,66 @@ export class InteractionSystem {
           awayHeading +
           (herbivore.dashTimer > 0
             ? herbivore.escapeDirSign * 1.05
-            : smartCutSign * 0.45);
-        speedMult = herbivore.dashTimer > 0 ? 1.42 : 1.02;
+            : smartCutSign * 0.45) *
+            cutBias;
+        speedMult = (herbivore.dashTimer > 0 ? 1.42 : 1.02) * effortBoost;
       }
 
+      herbivore.brainDecision =
+        herbivore.dashTimer > 0 ? 'Sprint Escape' : 'Evasive Flee';
       return {
         desiredHeading: escapeHeading,
         targetSpeed: herbivore.maxSpeed * speedMult,
       };
     }
 
-    // 2. Foraging check: seek nearest available plant and finish grazing over time
+    // 2. Foraging check modulated by neural forage drive & effort
+    const effortCruise = clamp(
+      0.86 +
+        this.brainOut.effort * 0.2 -
+        (envCue.climateStress > 0.5 && this.brainOut.caution > 0.1 ? 0.1 : 0),
+      0.72,
+      1.16
+    );
+    const forageDrive =
+      hungerNorm * 0.82 +
+      (1 - energyNorm) * 0.42 +
+      this.brainOut.forage * 0.28;
     const needsFood =
+      forageDrive > 0.14 ||
       herbivore.hunger > 14 ||
       herbivore.energy < herbivore.maxEnergy * 0.92 ||
       herbivore.grazingPlantId !== null;
-    if (needsFood) {
-      const nearestPlant = plantGrid.findNearest(
-        herbivore.x,
-        herbivore.z,
-        herbivore.visionRange,
-        (p) => p.available
-      );
 
-      if (nearestPlant) {
-        const plant = nearestPlant.item;
-        const catchSq = herbivore.catchRadius * herbivore.catchRadius;
-        if (nearestPlant.distanceSq <= catchSq) {
-          this.grazePlantStep(herbivore, plant, dt, counters);
-          return {
-            desiredHeading: Math.atan2(
-              plant.x - herbivore.x,
-              plant.z - herbivore.z
-            ),
-            targetSpeed: 0,
-          };
-        }
-
-        herbivore.grazingProgress = 0;
-        herbivore.grazingPlantId = null;
-        herbivore.state = 'seekFood';
-        herbivore.targetId = plant.id;
+    if (needsFood && nearestPlant) {
+      const plant = nearestPlant.item;
+      const catchSq = herbivore.catchRadius * herbivore.catchRadius;
+      if (nearestPlant.distanceSq <= catchSq) {
+        this.grazePlantStep(herbivore, plant, dt, counters);
+        herbivore.brainDecision = 'Graze Bush';
         return {
           desiredHeading: Math.atan2(
             plant.x - herbivore.x,
             plant.z - herbivore.z
           ),
-          targetSpeed:
-            herbivore.maxSpeed * (herbivore.injuredTimer > 0 ? 0.45 : 0.82),
+          targetSpeed: 0,
         };
       }
+
+      herbivore.grazingProgress = 0;
+      herbivore.grazingPlantId = null;
+      herbivore.state = 'seekFood';
+      herbivore.targetId = plant.id;
+      herbivore.brainDecision = 'Forage Food';
+      return {
+        desiredHeading: Math.atan2(
+          plant.x - herbivore.x,
+          plant.z - herbivore.z
+        ),
+        targetSpeed:
+          herbivore.maxSpeed *
+          (herbivore.injuredTimer > 0 ? 0.45 : 0.82 * effortCruise),
+      };
     }
 
     herbivore.grazingProgress = 0;
@@ -226,6 +318,7 @@ export class InteractionSystem {
       if (distSq > 16 && distSq < 110 * 110) {
         herbivore.state = 'seekFood';
         herbivore.targetId = null;
+        herbivore.brainDecision = 'Follow Lure';
         return {
           desiredHeading: Math.atan2(dx, dz),
           targetSpeed:
@@ -234,14 +327,32 @@ export class InteractionSystem {
       }
     }
 
-    // 4. Default smooth wander
+    // 4. Rest vs Explore decided by neural energy-conservation drive
+    if (
+      energyNorm < 0.48 &&
+      hungerNorm < 0.52 &&
+      this.brainOut.explore < -0.15 &&
+      herbivore.injuredTimer <= 0
+    ) {
+      herbivore.state = 'rest';
+      herbivore.targetId = null;
+      herbivore.brainDecision = 'Conserve Energy';
+      herbivore.wanderAngle += rng.range(-0.6, 0.6) * dt;
+      return {
+        desiredHeading: herbivore.wanderAngle,
+        targetSpeed: herbivore.maxSpeed * 0.2,
+      };
+    }
+
     herbivore.state = 'wander';
     herbivore.targetId = null;
+    herbivore.brainDecision = 'Explore';
     herbivore.wanderAngle += rng.range(-1.6, 1.6) * dt;
     return {
       desiredHeading: herbivore.wanderAngle,
       targetSpeed:
-        herbivore.maxSpeed * (herbivore.injuredTimer > 0 ? 0.42 : 0.52),
+        herbivore.maxSpeed *
+        (herbivore.injuredTimer > 0 ? 0.42 : 0.52 * effortCruise),
     };
   }
 
@@ -251,7 +362,8 @@ export class InteractionSystem {
     carnivoreGrid: SpatialGrid<CreatureEntity>,
     rng: SeededRandom,
     dt: number,
-    counters: InteractionCounters
+    counters: InteractionCounters,
+    envCue: NeuralEnvCue = DEFAULT_ENV_CUE
   ): SteeringIntent {
     const wasPouncing = carnivore.dashTimer > 0;
     if (carnivore.dashTimer > 0) {
@@ -299,13 +411,21 @@ export class InteractionSystem {
       this.nearbyPackmates
     );
 
-    // Check closest rival-pack hunter (packs hate other packs and avoid their territory)
+    // Check closest rival-pack hunter & pack allies
     let nearestRival: CreatureEntity | null = null;
     let nearestRivalDistSq = 32 * 32;
+    let packAllyCount = 0;
+    let carnMateNear = 0;
     for (let i = 0; i < this.nearbyPackmates.length; i++) {
       const other = this.nearbyPackmates[i];
       if (!other.alive || other.id === carnivore.id) continue;
-      if (other.packId === carnivore.packId) continue;
+      if (other.packId === carnivore.packId) {
+        packAllyCount++;
+        if (other.age >= other.maturityAge && other.reproCooldown <= 0) {
+          carnMateNear = 0.85;
+        }
+        continue;
+      }
       const dx = other.x - carnivore.x;
       const dz = other.z - carnivore.z;
       const dSq = dx * dx + dz * dz;
@@ -320,26 +440,57 @@ export class InteractionSystem {
       this.bitePrey(carnivore, nearestRival, counters, this.nearbyPackmates);
     }
 
-    // Satiated predator rests/patrols calmly within its own territory
-    const isSatiated =
-      carnivore.hunger < 22 && carnivore.energy > carnivore.maxEnergy * 0.78;
-    if (isSatiated) {
-      carnivore.state = 'rest';
-      carnivore.targetId = null;
-      carnivore.wanderAngle += rng.range(-0.7, 0.7) * dt;
-      return {
-        desiredHeading: carnivore.wanderAngle,
-        targetSpeed: carnivore.maxSpeed * 0.22,
-      };
-    }
-
-    // Find nearest herbivore prey directly in vision OR join a SAME-PACK mate's active hunt
+    // Direct prey sensory scan + brain evaluation
     const directPrey = herbivoreGrid.findNearest(
       carnivore.x,
       carnivore.z,
       carnivore.visionRange,
       (h) => h.alive
     );
+    const carnHungerNorm = clamp(carnivore.hunger / 100, 0, 1);
+    const carnEnergyNorm = clamp(carnivore.energy / carnivore.maxEnergy, 0, 1);
+    const rivalProx = nearestRival
+      ? clamp(1 - Math.sqrt(nearestRivalDistSq) / 32, 0, 1)
+      : 0;
+    const directPreyProx = directPrey
+      ? clamp(
+          1 - Math.sqrt(directPrey.distanceSq) / Math.max(1, carnivore.visionRange),
+          0,
+          1
+        )
+      : 0;
+
+    this.sensoryScratch[0] = carnHungerNorm;
+    this.sensoryScratch[1] = carnEnergyNorm;
+    this.sensoryScratch[2] = clamp(carnivore.health / carnivore.maxHealth, 0, 1);
+    this.sensoryScratch[3] = rivalProx;
+    this.sensoryScratch[4] = directPreyProx;
+    this.sensoryScratch[5] = carnMateNear;
+    this.sensoryScratch[6] = clamp(envCue.climateStress, 0, 1);
+    this.sensoryScratch[7] = Math.min(1, packAllyCount / 4);
+
+    evaluateBrain(carnivore.genome.brainWeights, this.sensoryScratch, this.brainOut);
+    carnivore.brainExplore = this.brainOut.explore;
+    carnivore.brainForage = this.brainOut.forage;
+    carnivore.brainCaution = this.brainOut.caution;
+    carnivore.brainEffort = this.brainOut.effort;
+
+    // Satiation & neural energy-conservation threshold (only rest when truly fed)
+    const hungerSatiateLimit = 22 - this.brainOut.forage * 6;
+    const energyRestFloor = 0.78 - this.brainOut.effort * 0.08;
+    const isSatiated =
+      carnivore.hunger < hungerSatiateLimit && carnEnergyNorm > energyRestFloor;
+
+    if (isSatiated) {
+      carnivore.state = 'rest';
+      carnivore.targetId = null;
+      carnivore.brainDecision = 'Conserve Energy';
+      carnivore.wanderAngle += rng.range(-0.7, 0.7) * dt;
+      return {
+        desiredHeading: carnivore.wanderAngle,
+        targetSpeed: carnivore.maxSpeed * 0.22,
+      };
+    }
 
     let chosenPrey: CreatureEntity | null = directPrey ? directPrey.item : null;
     let chosenDistSq = directPrey ? directPrey.distanceSq : Infinity;
@@ -357,13 +508,13 @@ export class InteractionSystem {
     );
     if (rivalPrey) {
       const rivalThreatOrHungry =
-        carnivore.hunger >= 36 ||
-        carnivore.energy < carnivore.maxEnergy * 0.7 ||
+        carnivore.hunger >= 54 ||
+        carnivore.energy < carnivore.maxEnergy * 0.55 ||
         rivalPrey.item.health < rivalPrey.item.maxHealth * 0.85 ||
         !chosenPrey;
       if (
         rivalThreatOrHungry &&
-        (!chosenPrey || rivalPrey.distanceSq < chosenDistSq * 0.75)
+        (!chosenPrey || rivalPrey.distanceSq < chosenDistSq * 0.65)
       ) {
         chosenPrey = rivalPrey.item;
         chosenDistSq = rivalPrey.distanceSq;
@@ -442,9 +593,10 @@ export class InteractionSystem {
         carnivore.hasteCooldown = 5.5;
       }
 
-      // Close-range pounce jump toward prey
+      // Close-range pounce jump modulated by evolved effort output
+      const pounceTrigger = 12.5 * clamp(1 + this.brainOut.effort * 0.2, 0.8, 1.24);
       if (
-        chosenDistSq <= 12.5 * 12.5 &&
+        chosenDistSq <= pounceTrigger * pounceTrigger &&
         carnivore.dashTimer <= 0 &&
         carnivore.dashCooldown <= 0 &&
         carnivore.recoveryTimer <= 0 &&
@@ -457,6 +609,7 @@ export class InteractionSystem {
 
       // Same-pack flanking: fan out left/right when >= 2 packmates pursue the same prey
       let flankAngle = 0;
+      let isPackChase = false;
       if (!isSolitaryHabitat && carnivore.dashTimer <= 0 && chosenDistSq > 7.5 * 7.5) {
         let packHuntingSame = 1;
         let roleIndex = 0;
@@ -470,26 +623,33 @@ export class InteractionSystem {
           }
         }
         if (packHuntingSame >= 2) {
+          isPackChase = true;
           const mod = roleIndex % 3;
           flankAngle = mod === 1 ? 0.42 : mod === 2 ? -0.42 : 0;
         }
       }
 
+      const effortHuntMult = clamp(0.96 + this.brainOut.effort * 0.16, 0.9, 1.18);
       const speedMult =
-        carnivore.dashTimer > 0
+        (carnivore.dashTimer > 0
           ? 1.56
           : carnivore.recoveryTimer > 0
             ? 0.58
             : carnivore.hasteTimer > 0
               ? 1.26
-              : 1.04;
+              : 1.04) * effortHuntMult;
 
       let chaseHeading =
         Math.atan2(chosenPrey.x - carnivore.x, chosenPrey.z - carnivore.z) +
         flankAngle;
 
-      // Keep clear of rival packs even during a chase unless very close to kill
-      if (nearestRival && nearestRivalDistSq < 14 * 14 && chosenDistSq > 8 * 8) {
+      // Keep clear of rival packs guided by neural caution output
+      const rivalAvoidRadius = 14 * clamp(1 + this.brainOut.caution * 0.28, 0.75, 1.3);
+      if (
+        nearestRival &&
+        nearestRivalDistSq < rivalAvoidRadius * rivalAvoidRadius &&
+        chosenDistSq > 8 * 8
+      ) {
         const awayRivalHeading = Math.atan2(
           carnivore.x - nearestRival.x,
           carnivore.z - nearestRival.z
@@ -501,6 +661,12 @@ export class InteractionSystem {
 
       carnivore.state = 'hunt';
       carnivore.targetId = chosenPrey.id;
+      carnivore.brainDecision =
+        carnivore.dashTimer > 0
+          ? 'Pounce Strike'
+          : isPackChase
+            ? 'Pack Hunt'
+            : 'Stalk Prey';
       return {
         desiredHeading: chaseHeading,
         targetSpeed: carnivore.maxSpeed * speedMult,
@@ -518,6 +684,7 @@ export class InteractionSystem {
       const awayZ = carnivore.z - nearestRival.z;
       const homeHeading = Math.atan2(terrDx + awayX, terrDz + awayZ);
       carnivore.wanderAngle = homeHeading;
+      carnivore.brainDecision = 'Guard Territory';
       return {
         desiredHeading: homeHeading,
         targetSpeed: carnivore.maxSpeed * 0.72,
@@ -558,6 +725,7 @@ export class InteractionSystem {
       }
     }
 
+    carnivore.brainDecision = 'Patrol';
     return {
       desiredHeading: carnivore.wanderAngle,
       targetSpeed: carnivore.maxSpeed * 0.6,

@@ -11,6 +11,8 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+export const WATER_LEVEL = 4.2;
+
 /**
  * Unbounded procedural 2D FBM terrain and climate generator.
  * Evaluates deterministic terrain height, slope, normal, climate, biome, and
@@ -35,9 +37,9 @@ export class TerrainGenerator {
     const rng = new SeededRandom(seed);
     this.offsetX = rng.range(-5000, 5000);
     this.offsetZ = rng.range(-5000, 5000);
-    this.tempBias = rng.range(-0.28, 0.28);
-    this.moistBias = rng.range(-0.28, 0.28);
-    this.reliefScale = rng.range(0.82, 1.32);
+    this.tempBias = rng.range(-0.07, 0.07);
+    this.moistBias = rng.range(-0.07, 0.07);
+    this.reliefScale = rng.range(0.88, 1.28);
     this.perm = this.buildPermutation(seed);
   }
 
@@ -48,12 +50,19 @@ export class TerrainGenerator {
   getRawClimateAt(x: number, z: number): ClimateSample {
     const sx = x + this.offsetX;
     const sz = z + this.offsetZ;
-    const tempRaw = this.fbm(sx * 0.0044 + 137.4, sz * 0.0044 - 89.2, 3);
-    const moistRaw = this.fbm(sx * 0.0046 - 211.7, sz * 0.0046 + 164.5, 3);
+    const tempRaw = this.fbm(sx * 0.0088 + 137.4, sz * 0.0088 - 89.2, 3);
+    const moistRaw = this.fbm(sx * 0.0092 - 211.7, sz * 0.0092 + 164.5, 3);
 
-    // Stretch FBM [0.25..0.75] range to [0..1] + per-seed regional climate shift
-    const temperature = clamp01((tempRaw - 0.25) / 0.5 + this.tempBias);
-    const moisture = clamp01((moistRaw - 0.25) / 0.5 + this.moistBias);
+    // Regional biome contrast waves so meadows, forests, lakes, and deserts coexist in view
+    const waveTemp =
+      Math.sin(x * 0.0115 + this.offsetX * 0.01) * 0.24 +
+      Math.cos(z * 0.0085 - this.offsetZ * 0.01) * 0.12;
+    const waveMoist =
+      Math.cos(z * 0.0115 + this.offsetZ * 0.01) * 0.24 -
+      Math.sin(x * 0.0085 + this.offsetX * 0.01) * 0.12;
+
+    const temperature = clamp01((tempRaw - 0.28) / 0.44 + this.tempBias + waveTemp);
+    const moisture = clamp01((moistRaw - 0.28) / 0.44 + this.moistBias + waveMoist);
     return { temperature, moisture };
   }
 
@@ -105,11 +114,20 @@ export class TerrainGenerator {
     const mountainBoost =
       ridge * highlandBlend * this.maxHeight * 0.7 * this.reliefScale * originValleyEase;
 
-    return (
+    const rawHeight =
       baseHeight * (1 - aridFactor * 0.35) +
       mountainBoost * (1 - aridFactor * 0.65) +
-      aridFactor * duneWave
-    );
+      aridFactor * duneWave;
+
+    // Carve serene shallow lake basins in moist, non-arid valleys away from spawn clearing
+    const basinMask =
+      clamp01((0.44 - macro) / 0.15) *
+      clamp01((rawClimate.moisture - 0.3) / 0.22) *
+      (1 - aridFactor) *
+      originValleyEase;
+
+    const lakeFloor = Math.min(rawHeight, WATER_LEVEL - 1.35 + meso * 0.55);
+    return rawHeight * (1 - basinMask * 0.85) + lakeFloor * (basinMask * 0.85);
   }
 
   /**
@@ -196,13 +214,32 @@ export class TerrainGenerator {
     const heightRatio = this.maxHeight > 0 ? height / this.maxHeight : 0;
     const climate = this.getClimateAt(x, z, height);
 
-    return evaluateBiomeGroundColor(
+    const base = evaluateBiomeGroundColor(
       climate.temperature,
       climate.moisture,
       heightRatio,
       slope,
       tint
     );
+
+    if (height < WATER_LEVEL + 0.55) {
+      const bankBlend = clamp01((WATER_LEVEL + 0.55 - height) / 0.65);
+      const deepBlend = clamp01((WATER_LEVEL - height) / 1.1);
+      // Warm damp shore pebbles transitioning into rich mineral lakebed
+      const shoreR = 0.53 + tint * 0.6;
+      const shoreG = 0.48 + tint * 0.5;
+      const shoreB = 0.39 + tint * 0.4;
+      const bedR = shoreR * (1 - deepBlend) + 0.21 * deepBlend;
+      const bedG = shoreG * (1 - deepBlend) + 0.28 * deepBlend;
+      const bedB = shoreB * (1 - deepBlend) + 0.27 * deepBlend;
+      return [
+        base[0] * (1 - bankBlend) + bedR * bankBlend,
+        base[1] * (1 - bankBlend) + bedG * bankBlend,
+        base[2] * (1 - bankBlend) + bedB * bankBlend,
+      ];
+    }
+
+    return base;
   }
 
   private buildPermutation(seed: number): Uint8Array {

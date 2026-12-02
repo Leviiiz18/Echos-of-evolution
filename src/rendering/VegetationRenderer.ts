@@ -15,6 +15,56 @@ import { applyWindSway, createWindUniforms } from './WindShader';
  * and desert cacti), rocks, and grass tufts using fixed-capacity InstancedMesh
  * batches with per-instance biome coloring, plus regenerating edible plants.
  */
+function createGrassClusterGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const blades = [
+    { angle: 0.1, height: 0.72, tilt: 0.22, width: 0.135, offset: 0.05 },
+    { angle: 1.35, height: 0.58, tilt: 0.18, width: 0.12, offset: 0.06 },
+    { angle: 2.6, height: 0.68, tilt: 0.2, width: 0.13, offset: 0.055 },
+    { angle: 3.9, height: 0.54, tilt: 0.17, width: 0.115, offset: 0.05 },
+    { angle: 5.1, height: 0.64, tilt: 0.21, width: 0.125, offset: 0.06 },
+  ];
+
+  for (const b of blades) {
+    const cos = Math.cos(b.angle);
+    const sin = Math.sin(b.angle);
+    // Blade tangent (width axis) & radial outward tilt vector
+    const tx = -sin;
+    const tz = cos;
+    const ox = cos * b.offset;
+    const oz = sin * b.offset;
+
+    const hw0 = b.width * 0.5;
+    const hw1 = b.width * 0.3;
+    const midY = b.height * 0.48;
+    const midTilt = b.tilt * 0.36;
+
+    const bLx = ox - tx * hw0;
+    const bLz = oz - tz * hw0;
+    const bRx = ox + tx * hw0;
+    const bRz = oz + tz * hw0;
+
+    const mLx = ox + cos * midTilt - tx * hw1;
+    const mLz = oz + sin * midTilt - tz * hw1;
+    const mRx = ox + cos * midTilt + tx * hw1;
+    const mRz = oz + sin * midTilt + tz * hw1;
+
+    const tipX = ox + cos * b.tilt;
+    const tipZ = oz + sin * b.tilt;
+
+    // Lower quad (2 tris)
+    positions.push(bLx, 0, bLz, bRx, 0, bRz, mRx, midY, mRz);
+    positions.push(bLx, 0, bLz, mRx, midY, mRz, mLx, midY, mLz);
+    // Upper tapered tip (1 tri)
+    positions.push(mLx, midY, mLz, mRx, midY, mRz, tipX, b.height, tipZ);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.computeVertexNormals();
+  return geom;
+}
+
 export class VegetationRenderer {
   readonly group = new THREE.Group();
 
@@ -22,6 +72,7 @@ export class VegetationRenderer {
   private coniferTrunkMesh: THREE.InstancedMesh | null = null;
   private coniferLowMesh: THREE.InstancedMesh | null = null;
   private coniferHighMesh: THREE.InstancedMesh | null = null;
+  private coniferTopMesh: THREE.InstancedMesh | null = null;
 
   // Broadleaf & acacia trees (meadow, temperate forest, rainforest, savanna)
   private broadTrunkMesh: THREE.InstancedMesh | null = null;
@@ -113,8 +164,8 @@ export class VegetationRenderer {
       applyWindSway(cTrunkMat, this.windUniforms, treeWind);
       this.coniferTrunkMesh = this.createInstanced(cTrunkGeom, cTrunkMat, maxTrees);
 
-      const cLowGeom = new THREE.ConeGeometry(1.65, 2.8, 7);
-      cLowGeom.translate(0, 3.1, 0);
+      const cLowGeom = new THREE.ConeGeometry(1.72, 2.5, 8);
+      cLowGeom.translate(0, 2.75, 0);
       const cLowMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.85,
@@ -123,8 +174,8 @@ export class VegetationRenderer {
       applyWindSway(cLowMat, this.windUniforms, treeWind);
       this.coniferLowMesh = this.createInstanced(cLowGeom, cLowMat, maxTrees);
 
-      const cHighGeom = new THREE.ConeGeometry(1.2, 2.3, 7);
-      cHighGeom.translate(0, 4.5, 0);
+      const cHighGeom = new THREE.ConeGeometry(1.32, 2.3, 8);
+      cHighGeom.translate(0, 4.15, 0);
       const cHighMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.82,
@@ -133,8 +184,18 @@ export class VegetationRenderer {
       applyWindSway(cHighMat, this.windUniforms, treeWind);
       this.coniferHighMesh = this.createInstanced(cHighGeom, cHighMat, maxTrees);
 
+      const cTopGeom = new THREE.ConeGeometry(0.84, 1.9, 8);
+      cTopGeom.translate(0, 5.45, 0);
+      const cTopMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.8,
+        flatShading: true,
+      });
+      applyWindSway(cTopMat, this.windUniforms, treeWind);
+      this.coniferTopMesh = this.createInstanced(cTopGeom, cTopMat, maxTrees);
+
       // 1b. Broadleaf & Acacia trees
-      const bTrunkGeom = new THREE.CylinderGeometry(0.24, 0.4, 2.6, 7);
+      const bTrunkGeom = new THREE.CylinderGeometry(0.24, 0.42, 2.6, 8);
       bTrunkGeom.translate(0, 1.3, 0);
       const bTrunkMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -143,8 +204,9 @@ export class VegetationRenderer {
       applyWindSway(bTrunkMat, this.windUniforms, treeWind);
       this.broadTrunkMesh = this.createInstanced(bTrunkGeom, bTrunkMat, maxTrees);
 
-      const bLowGeom = new THREE.DodecahedronGeometry(1.55, 0);
-      bLowGeom.translate(0, 3.4, 0);
+      const bLowGeom = new THREE.DodecahedronGeometry(1.75, 1);
+      bLowGeom.scale(1.06, 0.82, 1.06);
+      bLowGeom.translate(0, 3.45, 0);
       const bLowMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.85,
@@ -153,8 +215,9 @@ export class VegetationRenderer {
       applyWindSway(bLowMat, this.windUniforms, treeWind);
       this.broadLowMesh = this.createInstanced(bLowGeom, bLowMat, maxTrees);
 
-      const bHighGeom = new THREE.DodecahedronGeometry(1.15, 0);
-      bHighGeom.translate(0.25, 4.3, 0.15);
+      const bHighGeom = new THREE.DodecahedronGeometry(1.28, 1);
+      bHighGeom.scale(1.04, 0.84, 1.04);
+      bHighGeom.translate(0.28, 4.45, 0.16);
       const bHighMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.82,
@@ -199,6 +262,7 @@ export class VegetationRenderer {
         this.coniferTrunkMesh,
         this.coniferLowMesh,
         this.coniferHighMesh,
+        this.coniferTopMesh,
         this.broadTrunkMesh,
         this.broadLowMesh,
         this.broadHighMesh,
@@ -220,20 +284,21 @@ export class VegetationRenderer {
       this.group.add(this.rockMesh);
     }
 
-    // 3. Decorative grass tufts with travelling wind wave deformation
+    // 3. Decorative grass tufts with crossed tapered blades and wind wave deformation
     if (maxGrass > 0) {
-      const grassGeom = new THREE.ConeGeometry(0.14, 0.62, 4);
-      grassGeom.translate(0, 0.28, 0);
+      const grassGeom = createGrassClusterGeometry();
       const grassMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.9,
+        roughness: 0.85,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
       });
       applyWindSway(grassMat, this.windUniforms, {
         anchorY: 0,
-        amplitude: 0.36,
+        amplitude: 0.38,
         frequency: 3.1,
         spatialScale: 0.14,
-        heightPower: 1.6,
+        heightPower: 1.65,
       });
       this.grassMesh = this.createInstanced(grassGeom, grassMat, maxGrass, false);
       this.group.add(this.grassMesh);
@@ -248,8 +313,9 @@ export class VegetationRenderer {
       heightPower: 1.4,
     };
     const plantCap = Math.max(MAX_PLANTS_CAPACITY, env.plants.length);
-    const leafGeom = new THREE.IcosahedronGeometry(0.55, 0);
-    leafGeom.translate(0, 0.35, 0);
+    const leafGeom = new THREE.IcosahedronGeometry(0.56, 1);
+    leafGeom.scale(1.12, 0.84, 1.12);
+    leafGeom.translate(0, 0.36, 0);
     const leafMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.78,
@@ -258,7 +324,7 @@ export class VegetationRenderer {
     applyWindSway(leafMat, this.windUniforms, plantWind);
     this.plantLeafMesh = this.createInstanced(leafGeom, leafMat, plantCap);
 
-    const berryGeom = new THREE.OctahedronGeometry(0.24, 0);
+    const berryGeom = new THREE.SphereGeometry(0.19, 8, 6);
     berryGeom.translate(0, 0.68, 0);
     const berryMat = new THREE.MeshStandardMaterial({
       color: 0xf4c430,
@@ -384,7 +450,8 @@ export class VegetationRenderer {
           } else if (
             this.coniferTrunkMesh &&
             this.coniferLowMesh &&
-            this.coniferHighMesh
+            this.coniferHighMesh &&
+            this.coniferTopMesh
           ) {
             this.dummy.position.set(t.x, t.y - 0.1, t.z);
             this.dummy.rotation.set(0, t.rotationY, 0);
@@ -394,6 +461,7 @@ export class VegetationRenderer {
             this.coniferTrunkMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
             this.coniferLowMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
             this.coniferHighMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
+            this.coniferTopMesh.setMatrixAt(coniferIdx, this.dummy.matrix);
 
             this.color.setRGB(
               def.trunkColor[0] * v,
@@ -415,6 +483,7 @@ export class VegetationRenderer {
               def.canopyHighColor[2] * v
             );
             this.coniferHighMesh.setColorAt(coniferIdx, this.color);
+            this.coniferTopMesh.setColorAt(coniferIdx, this.color);
             coniferIdx++;
           }
         }
@@ -462,7 +531,12 @@ export class VegetationRenderer {
     }
 
     this.commitGroup(
-      [this.coniferTrunkMesh, this.coniferLowMesh, this.coniferHighMesh],
+      [
+        this.coniferTrunkMesh,
+        this.coniferLowMesh,
+        this.coniferHighMesh,
+        this.coniferTopMesh,
+      ],
       coniferIdx
     );
     this.commitGroup(
@@ -548,6 +622,7 @@ export class VegetationRenderer {
       this.coniferTrunkMesh,
       this.coniferLowMesh,
       this.coniferHighMesh,
+      this.coniferTopMesh,
       this.broadTrunkMesh,
       this.broadLowMesh,
       this.broadHighMesh,
@@ -571,6 +646,7 @@ export class VegetationRenderer {
     this.coniferTrunkMesh = null;
     this.coniferLowMesh = null;
     this.coniferHighMesh = null;
+    this.coniferTopMesh = null;
     this.broadTrunkMesh = null;
     this.broadLowMesh = null;
     this.broadHighMesh = null;

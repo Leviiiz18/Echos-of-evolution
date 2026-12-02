@@ -142,6 +142,149 @@
   gap: 8px;
 }
 
+.evo-panel {
+  pointer-events: auto;
+  width: min(470px, calc(100vw - 24px));
+  background: rgba(12, 18, 26, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(88, 166, 255, 0.28);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 11px;
+  color: #d0d7de;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.evo-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.evo-title {
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8fb3d9;
+}
+
+.evo-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.evo-tab {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #b7c4d1;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.evo-tab-active {
+  background: rgba(88, 166, 255, 0.28);
+  border-color: #58a6ff;
+  color: #ffffff;
+}
+
+.evo-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.evo-scroll {
+  max-height: 155px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.evo-pressure-pill {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: #e6edf3;
+  text-align: center;
+}
+
+.evo-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.evo-metrics-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.evo-metrics-row span {
+  font-size: 10px;
+  color: #8b949e;
+}
+
+.evo-metrics-row strong {
+  color: #ffffff;
+  font-size: 12px;
+}
+
+.evo-compare-box {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.evo-subhead {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8b949e;
+  margin-bottom: 4px;
+}
+
+.evo-compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+}
+
+.evo-compare-grid strong,
+.freq-row strong {
+  color: #ffffff;
+}
+
+.freq-row,
+.evo-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.evo-extinct-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #ff9c8a;
+}
+
 .mini-stat {
   display: inline-flex;
   align-items: center;

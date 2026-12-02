@@ -40,6 +40,88 @@ export interface GeneticsSummary {
   avgCarnivoreVision: number;
 }
 
+export interface GenerationMetrics {
+  generation: number;
+  sampleCount: number;
+  avgSpeedGene: number;
+  avgSizeGene: number;
+  avgVisionGene: number;
+  avgEfficiencyGene: number;
+  avgFitness: number;
+}
+
+export interface TraitDistribution {
+  speedLow: number;
+  speedMid: number;
+  speedHigh: number;
+  sizeSmall: number;
+  sizeMid: number;
+  sizeLarge: number;
+  effLow: number;
+  effMid: number;
+  effHigh: number;
+  escapeCounts: Record<EscapeStyle, number>;
+}
+
+export interface SpeciesEvolutionStats {
+  speciesKind: string;
+  name: string;
+  trophic: 'herbivore' | 'carnivore';
+  badgeColor: string;
+  aliveCount: number;
+  peakCount: number;
+  maxGeneration: number;
+  avgFitness: number;
+  speedDeltaPct: number;
+  sizeDeltaPct: number;
+  extinct: boolean;
+}
+
+export interface LineageSummary {
+  lineageId: number;
+  speciesName: string;
+  badgeColor: string;
+  livingCount: number;
+  totalMembers: number;
+  maxGeneration: number;
+  avgFitness: number;
+}
+
+export interface ExtinctionRecord {
+  id: string;
+  name: string;
+  kind: 'species' | 'lineage';
+  badgeColor: string;
+  elapsedTime: number;
+  dayNumber: number;
+  peakCount: number;
+  maxGeneration: number;
+}
+
+export interface NeuralStats {
+  avgCautionBias: number;
+  avgForageBias: number;
+  avgEffortBias: number;
+  avgSynapticStrength: number;
+  decisionBreakdown: Record<string, number>;
+}
+
+export interface EvolutionReport {
+  geneticDiversity: number; // 0..1
+  avgFitness: number;
+  activeSpeciesCount: number;
+  activeLineageCount: number;
+  environmentalPressure: string;
+  baselineGen: GenerationMetrics | null;
+  latestGen: GenerationMetrics | null;
+  generationHistory: GenerationMetrics[];
+  traitDistribution: TraitDistribution;
+  speciesBreakdown: SpeciesEvolutionStats[];
+  topLineages: LineageSummary[];
+  extinctions: ExtinctionRecord[];
+  neuralStats: NeuralStats;
+}
+
 export interface NearbyAnimalInfo {
   id: number;
   name: string;
@@ -57,6 +139,10 @@ export interface HoveredAnimalInfo {
   health: number;
   maxHealth: number;
   badgeColor: string;
+  brainDecision: string;
+  brainForage: number;
+  brainCaution: number;
+  brainEffort: number;
 }
 
 export interface PossessedSnapshot {
@@ -82,6 +168,7 @@ export interface PossessedSnapshot {
   escapeStyle: EscapeStyle;
   dashActive: boolean;
   dashCooldown: number;
+  brainDecision: string;
 }
 
 export interface SimConfig {
@@ -131,4 +218,5 @@ export interface SimStats {
   ecosystemAliveSeconds: number;
   ecosystemExtinct: boolean;
   genetics: GeneticsSummary;
+  evolution: EvolutionReport;
 }

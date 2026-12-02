@@ -16,6 +16,11 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 function lerpColor(
   c1: [number, number, number],
   c2: [number, number, number],
@@ -76,32 +81,37 @@ export class DayNightCycle {
 
     // Normalize direction
     const len = Math.sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ) || 1;
-    const dayFactor = Math.max(0, Math.min(1, (sunY + 0.16) / 0.46));
-    const nightFactor = Math.max(0, Math.min(1, (-sunY - 0.05) / 0.45));
-    const twilightFactor = Math.max(0, 1 - Math.abs(sunY) / 0.28);
+    const dayFactor = smoothstep(-0.22, 0.34, sunY);
+    const nightFactor = smoothstep(0.08, -0.34, sunY);
+    const twilightFactor = Math.pow(
+      Math.max(0, 1 - Math.abs(sunY + 0.02) / 0.32),
+      1.6
+    );
 
-    // Keep directional light above horizon using moon mirror at night so shadows remain crisp
-    const lightDir: [number, number, number] =
-      sunY >= -0.05
-        ? [sunX / len, Math.max(0.12, sunY) / len, sunZ / len]
-        : [-sunX / len, Math.max(0.25, -sunY) / len, -sunZ / len];
+    // Fade sun shadow cleanly down to 0 before swapping to moon so dusk/dawn never pops
+    const sunStrength = smoothstep(-0.08, 0.24, sunY);
+    const moonStrength = smoothstep(-0.08, -0.34, sunY);
+    const useSun = sunY >= -0.08;
+    const lightDir: [number, number, number] = useSun
+      ? [sunX / len, Math.max(0.08, sunY) / len, sunZ / len]
+      : [-sunX / len, Math.max(0.14, -sunY) / len, -sunZ / len];
 
     const nightSky: [number, number, number] = [0.05, 0.08, 0.16];
-    const dawnSky: [number, number, number] = [0.88, 0.52, 0.36];
+    const dawnSky: [number, number, number] = [0.92, 0.54, 0.36];
     const daySky: [number, number, number] = [0.53, 0.78, 0.94];
 
     let skyColor = lerpColor(nightSky, daySky, dayFactor);
-    skyColor = lerpColor(skyColor, dawnSky, twilightFactor * 0.58);
+    skyColor = lerpColor(skyColor, dawnSky, twilightFactor * 0.62);
 
-    const nightSun: [number, number, number] = [0.42, 0.56, 0.84];
-    const warmSun: [number, number, number] = [1.0, 0.68, 0.38];
+    const nightSun: [number, number, number] = [0.46, 0.6, 0.88];
+    const warmSun: [number, number, number] = [1.0, 0.65, 0.34];
     const noonSun: [number, number, number] = [1.0, 0.97, 0.9];
 
     let sunColor = lerpColor(nightSun, noonSun, dayFactor);
-    sunColor = lerpColor(sunColor, warmSun, twilightFactor * 0.68);
+    sunColor = lerpColor(sunColor, warmSun, twilightFactor * 0.72);
 
-    const sunIntensity = lerp(0.5, 1.85, dayFactor);
-    const hemiIntensity = lerp(0.42, 0.85, dayFactor);
+    const sunIntensity = 0.05 + 1.85 * sunStrength + 0.48 * moonStrength;
+    const hemiIntensity = lerp(0.44, 0.86, dayFactor);
     const hemiSkyColor = lerpColor(
       [0.2, 0.28, 0.46],
       [0.76, 0.9, 1.0],

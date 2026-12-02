@@ -400,8 +400,8 @@ export function evaluateBiomeGroundColor(
     b /= wSum;
   }
 
-  if (slope > 0.36) {
-    const rockFactor = Math.min(1, (slope - 0.36) / 0.28);
+  if (slope > 0.26) {
+    const rockFactor = Math.min(1, (slope - 0.26) / 0.28);
     const warmRock = Math.max(0, Math.min(1, (temperature - 0.45) * 2));
     const rr = 0.41 + warmRock * 0.16;
     const rg = 0.41 + warmRock * 0.05;

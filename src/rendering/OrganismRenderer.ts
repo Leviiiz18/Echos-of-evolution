@@ -37,23 +37,31 @@ export class OrganismRenderer {
   private readonly nameLabelTextures: THREE.CanvasTexture[] = [];
 
   private readonly herbBodyGeom: THREE.BufferGeometry;
+  private readonly herbBellyGeom: THREE.BufferGeometry;
+  private readonly herbNeckGeom: THREE.BufferGeometry;
   private readonly herbHeadGeom: THREE.BufferGeometry;
+  private readonly herbMuzzleGeom: THREE.BufferGeometry;
   private readonly herbEarGeom: THREE.BufferGeometry;
+  private readonly herbTailGeom: THREE.BufferGeometry;
   private readonly herbLegGeom: THREE.BufferGeometry;
-  private readonly herbBodyMat: THREE.MeshStandardMaterial;
-  private readonly herbAccentMat: THREE.MeshStandardMaterial;
+  private readonly herbHornBaseGeom: THREE.BufferGeometry;
+  private readonly herbHornTipGeom: THREE.BufferGeometry;
 
   private readonly carnBodyGeom: THREE.BufferGeometry;
+  private readonly carnChestGeom: THREE.BufferGeometry;
+  private readonly carnNeckGeom: THREE.BufferGeometry;
   private readonly carnHeadGeom: THREE.BufferGeometry;
   private readonly carnSnoutGeom: THREE.BufferGeometry;
   private readonly carnEarGeom: THREE.BufferGeometry;
   private readonly carnTailGeom: THREE.BufferGeometry;
   private readonly carnLegGeom: THREE.BufferGeometry;
-  private readonly carnBodyMat: THREE.MeshStandardMaterial;
-  private readonly carnAccentMat: THREE.MeshStandardMaterial;
 
   private readonly eyeGeom: THREE.BufferGeometry;
+  private readonly noseGeom: THREE.BufferGeometry;
+  private readonly ruffGeom: THREE.BufferGeometry;
   private readonly eyeMat: THREE.MeshStandardMaterial;
+  private readonly hornMat: THREE.MeshStandardMaterial;
+  private readonly noseMat: THREE.MeshStandardMaterial;
 
   private readonly playerRing: THREE.Mesh;
 
@@ -67,63 +75,102 @@ export class OrganismRenderer {
   private readonly invQuat = new THREE.Quaternion();
 
   constructor() {
-    // Herbivore shared assets (graceful tan/cream grazer)
-    this.herbBodyGeom = new THREE.BoxGeometry(0.68, 0.55, 1.18);
-    this.herbHeadGeom = new THREE.BoxGeometry(0.42, 0.42, 0.56);
-    this.herbEarGeom = new THREE.ConeGeometry(0.11, 0.28, 4);
-    this.herbLegGeom = new THREE.BoxGeometry(0.14, 0.52, 0.14);
-    this.herbLegGeom.translate(0, -0.26, 0);
+    // Organic sculpted herbivore geometries (rounded torso, tapered limbs, neck & muzzle)
+    this.herbBodyGeom = new THREE.CapsuleGeometry(0.29, 0.62, 6, 12);
+    this.herbBodyGeom.rotateX(Math.PI / 2);
 
-    this.herbBodyMat = new THREE.MeshStandardMaterial({
-      color: 0xd9b382,
-      roughness: 0.78,
-    });
-    this.herbAccentMat = new THREE.MeshStandardMaterial({
-      color: 0xf4e4c1,
-      roughness: 0.8,
-    });
+    this.herbBellyGeom = new THREE.CapsuleGeometry(0.22, 0.44, 4, 10);
+    this.herbBellyGeom.rotateX(Math.PI / 2);
 
-    // Carnivore shared assets (sleek crimson-rust predator)
-    this.carnBodyGeom = new THREE.BoxGeometry(0.76, 0.62, 1.48);
-    this.carnHeadGeom = new THREE.BoxGeometry(0.5, 0.46, 0.55);
-    this.carnSnoutGeom = new THREE.BoxGeometry(0.32, 0.26, 0.42);
-    this.carnEarGeom = new THREE.ConeGeometry(0.12, 0.3, 4);
-    this.carnTailGeom = new THREE.BoxGeometry(0.18, 0.18, 0.68);
-    this.carnLegGeom = new THREE.BoxGeometry(0.17, 0.56, 0.17);
-    this.carnLegGeom.translate(0, -0.28, 0);
+    this.herbNeckGeom = new THREE.CylinderGeometry(0.14, 0.21, 0.48, 10);
 
-    this.carnBodyMat = new THREE.MeshStandardMaterial({
-      color: 0xb83b2e,
-      roughness: 0.7,
-    });
-    this.carnAccentMat = new THREE.MeshStandardMaterial({
-      color: 0x3b2322,
-      roughness: 0.75,
-    });
+    this.herbHeadGeom = new THREE.CapsuleGeometry(0.17, 0.2, 5, 10);
+    this.herbHeadGeom.rotateX(Math.PI / 2.25);
 
-    this.eyeGeom = new THREE.BoxGeometry(0.08, 0.08, 0.08);
-    this.eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+    this.herbMuzzleGeom = new THREE.CylinderGeometry(0.085, 0.135, 0.24, 8);
+    this.herbMuzzleGeom.rotateX(Math.PI / 2);
+
+    this.herbEarGeom = new THREE.ConeGeometry(0.085, 0.25, 6);
+    this.herbEarGeom.scale(0.85, 1, 0.45);
+
+    this.herbTailGeom = new THREE.CapsuleGeometry(0.055, 0.16, 4, 8);
+
+    this.herbLegGeom = new THREE.CylinderGeometry(0.07, 0.044, 0.58, 8);
+    this.herbLegGeom.translate(0, -0.29, 0);
+
+    this.herbHornBaseGeom = new THREE.CylinderGeometry(0.022, 0.036, 0.34, 6);
+    this.herbHornBaseGeom.translate(0, 0.17, 0);
+    this.herbHornTipGeom = new THREE.ConeGeometry(0.022, 0.22, 6);
+    this.herbHornTipGeom.translate(0, 0.11, 0);
+
+    // Organic sculpted carnivore geometries (deep muscular chest, sleek torso, sculpted snout)
+    this.carnBodyGeom = new THREE.CapsuleGeometry(0.3, 0.78, 6, 12);
+    this.carnBodyGeom.rotateX(Math.PI / 2);
+
+    this.carnChestGeom = new THREE.SphereGeometry(0.33, 10, 8);
+    this.carnChestGeom.scale(0.92, 0.96, 1.08);
+
+    this.carnNeckGeom = new THREE.CylinderGeometry(0.17, 0.24, 0.38, 10);
+
+    this.carnHeadGeom = new THREE.SphereGeometry(0.24, 10, 8);
+    this.carnHeadGeom.scale(0.94, 0.88, 1.08);
+
+    this.carnSnoutGeom = new THREE.CylinderGeometry(0.09, 0.155, 0.3, 8);
+    this.carnSnoutGeom.rotateX(Math.PI / 2);
+
+    this.carnEarGeom = new THREE.ConeGeometry(0.095, 0.26, 6);
+    this.carnEarGeom.scale(0.85, 1, 0.48);
+
+    this.carnTailGeom = new THREE.CapsuleGeometry(0.075, 0.58, 5, 10);
+    this.carnTailGeom.rotateX(Math.PI / 2);
+
+    this.carnLegGeom = new THREE.CylinderGeometry(0.092, 0.056, 0.62, 8);
+    this.carnLegGeom.translate(0, -0.31, 0);
+
+    this.eyeGeom = new THREE.SphereGeometry(0.048, 8, 6);
+    this.noseGeom = new THREE.SphereGeometry(0.055, 7, 6);
+    this.ruffGeom = new THREE.SphereGeometry(0.24, 10, 8);
+    this.ruffGeom.scale(1.05, 0.85, 0.95);
+
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: 0x101214,
+      roughness: 0.16,
+      metalness: 0.12,
+    });
+    this.hornMat = new THREE.MeshStandardMaterial({
+      color: 0x2e251f,
+      roughness: 0.62,
+      metalness: 0.08,
+    });
+    this.noseMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1514,
+      roughness: 0.32,
+    });
 
     this.sharedGeometries.push(
       this.herbBodyGeom,
+      this.herbBellyGeom,
+      this.herbNeckGeom,
       this.herbHeadGeom,
+      this.herbMuzzleGeom,
       this.herbEarGeom,
+      this.herbTailGeom,
       this.herbLegGeom,
+      this.herbHornBaseGeom,
+      this.herbHornTipGeom,
       this.carnBodyGeom,
+      this.carnChestGeom,
+      this.carnNeckGeom,
       this.carnHeadGeom,
       this.carnSnoutGeom,
       this.carnEarGeom,
       this.carnTailGeom,
       this.carnLegGeom,
-      this.eyeGeom
+      this.eyeGeom,
+      this.noseGeom,
+      this.ruffGeom
     );
-    this.sharedMaterials.push(
-      this.herbBodyMat,
-      this.herbAccentMat,
-      this.carnBodyMat,
-      this.carnAccentMat,
-      this.eyeMat
-    );
+    this.sharedMaterials.push(this.eyeMat, this.hornMat, this.noseMat);
 
     const ringGeom = new THREE.RingGeometry(0.95, 1.3, 28);
     ringGeom.rotateX(-Math.PI / 2);
@@ -361,8 +408,8 @@ export class OrganismRenderer {
         }
       }
 
-      // Show floating animal name when encountered nearby, hovered, or in combat
-      let showName = hoveredCreatureId === c.id || showHealth;
+      // Show floating animal name ONLY when hovered or genuinely near the player's animal
+      let showName = hoveredCreatureId === c.id;
       if (
         !showName &&
         possessedCreature &&
@@ -371,7 +418,7 @@ export class OrganismRenderer {
       ) {
         const dx = c.x - possessedCreature.x;
         const dz = c.z - possessedCreature.z;
-        if (dx * dx + dz * dz <= 36 * 36) {
+        if (dx * dx + dz * dz <= 14 * 14) {
           showName = true;
         }
       }
@@ -496,41 +543,124 @@ export class OrganismRenderer {
     root.add(bodyGroup);
 
     const torso = new THREE.Mesh(this.herbBodyGeom, bodyMat);
-    torso.position.set(0, 0.74, 0);
+    torso.position.set(0, 0.76, 0);
+    if (speciesKind === 'moss_tapir') {
+      torso.scale.set(1.14, 1.08, 0.94);
+    } else if (speciesKind === 'frost_elk') {
+      torso.scale.set(1.06, 1.06, 1.08);
+    }
     torso.castShadow = true;
     torso.receiveShadow = true;
     bodyGroup.add(torso);
 
-    const head = new THREE.Mesh(this.herbHeadGeom, accentMat);
-    head.position.set(0, 1.15, 0.56);
+    const belly = new THREE.Mesh(this.herbBellyGeom, accentMat);
+    belly.position.set(0, 0.64, 0);
+    bodyGroup.add(belly);
+
+    const isTapir = speciesKind === 'moss_tapir';
+    const neck = new THREE.Mesh(this.herbNeckGeom, bodyMat);
+    neck.position.set(0, isTapir ? 0.94 : 1.05, isTapir ? 0.44 : 0.42);
+    neck.rotation.x = isTapir ? 0.68 : 0.42;
+    if (isTapir) neck.scale.set(1.18, 0.76, 1.15);
+    neck.castShadow = true;
+    bodyGroup.add(neck);
+
+    if (speciesKind === 'frost_elk') {
+      const frostMane = new THREE.Mesh(this.ruffGeom, accentMat);
+      frostMane.position.set(0, 0.96, 0.38);
+      frostMane.scale.set(1.12, 1.05, 1.15);
+      bodyGroup.add(frostMane);
+    }
+
+    const headY = isTapir ? 1.03 : 1.28;
+    const headZ = isTapir ? 0.62 : 0.56;
+    const head = new THREE.Mesh(this.herbHeadGeom, bodyMat);
+    head.position.set(0, headY, headZ);
     head.castShadow = true;
     bodyGroup.add(head);
 
-    const earL = new THREE.Mesh(this.herbEarGeom, bodyMat);
-    earL.position.set(-0.15, 1.44, 0.45);
-    earL.rotation.z = 0.25;
-    const earR = new THREE.Mesh(this.herbEarGeom, bodyMat);
-    earR.position.set(0.15, 1.44, 0.45);
-    earR.rotation.z = -0.25;
+    const muzzle = new THREE.Mesh(this.herbMuzzleGeom, accentMat);
+    muzzle.position.set(0, headY - (isTapir ? 0.08 : 0.05), headZ + 0.22);
+    if (isTapir) {
+      muzzle.rotation.x = 0.42;
+      muzzle.scale.set(0.95, 0.95, 1.45);
+    }
+    muzzle.castShadow = true;
+    bodyGroup.add(muzzle);
+
+    const nose = new THREE.Mesh(this.noseGeom, this.noseMat);
+    nose.position.set(0, headY - (isTapir ? 0.14 : 0.04), headZ + (isTapir ? 0.39 : 0.34));
+    nose.scale.setScalar(0.85);
+    bodyGroup.add(nose);
+
+    const earL = new THREE.Mesh(this.herbEarGeom, accentMat);
+    earL.position.set(-0.15, headY + 0.16, headZ - 0.08);
+    earL.rotation.z = 0.38;
+    earL.rotation.x = -0.15;
+    const earR = new THREE.Mesh(this.herbEarGeom, accentMat);
+    earR.position.set(0.15, headY + 0.16, headZ - 0.08);
+    earR.rotation.z = -0.38;
+    earR.rotation.x = -0.15;
     bodyGroup.add(earL, earR);
 
+    // Species-specific antlers / horns / tail silhouettes
+    const tail = new THREE.Mesh(this.herbTailGeom, accentMat);
+    tail.position.set(0, 0.8, -0.58);
+    tail.rotation.x = -0.55;
+    bodyGroup.add(tail);
+
+    if (speciesKind === 'meadow_gazelle') {
+      for (const side of [-1, 1]) {
+        const h1 = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
+        h1.position.set(side * 0.08, headY + 0.14, headZ - 0.05);
+        h1.rotation.set(-0.42, 0, -side * 0.22);
+        const h2 = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+        h2.position.set(side * 0.14, headY + 0.41, headZ - 0.19);
+        h2.rotation.set(0.28, 0, side * 0.14);
+        bodyGroup.add(h1, h2);
+      }
+    } else if (speciesKind === 'sand_oryx') {
+      for (const side of [-1, 1]) {
+        const spear = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
+        spear.position.set(side * 0.075, headY + 0.16, headZ - 0.04);
+        spear.scale.set(0.9, 1.75, 0.9);
+        spear.rotation.set(-0.62, 0, -side * 0.08);
+        bodyGroup.add(spear);
+      }
+    } else if (speciesKind === 'frost_elk') {
+      for (const side of [-1, 1]) {
+        const beam = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
+        beam.position.set(side * 0.1, headY + 0.15, headZ - 0.06);
+        beam.scale.set(1.15, 1.28, 1.15);
+        beam.rotation.set(-0.35, 0, -side * 0.58);
+        const tineA = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+        tineA.position.set(side * 0.24, headY + 0.34, headZ - 0.12);
+        tineA.rotation.set(0.32, 0, -side * 0.2);
+        const tineB = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+        tineB.position.set(side * 0.34, headY + 0.45, headZ - 0.2);
+        tineB.rotation.set(-0.15, 0, -side * 0.45);
+        bodyGroup.add(beam, tineA, tineB);
+      }
+    }
+
     const eyeL = new THREE.Mesh(this.eyeGeom, this.eyeMat);
-    eyeL.position.set(-0.2, 1.2, 0.76);
+    eyeL.position.set(-0.16, headY + 0.04, headZ + 0.09);
     const eyeR = new THREE.Mesh(this.eyeGeom, this.eyeMat);
-    eyeR.position.set(0.2, 1.2, 0.76);
+    eyeR.position.set(0.16, headY + 0.04, headZ + 0.09);
     bodyGroup.add(eyeL, eyeR);
 
     const legPositions: [number, number, number][] = [
-      [-0.22, 0.52, 0.42], // FL
-      [0.22, 0.52, 0.42],  // FR
-      [-0.22, 0.52, -0.42], // BL
-      [0.22, 0.52, -0.42],  // BR
+      [-0.2, 0.58, 0.38],  // FL
+      [0.2, 0.58, 0.38],   // FR
+      [-0.2, 0.58, -0.38], // BL
+      [0.2, 0.58, -0.38],  // BR
     ];
 
     const legs: THREE.Mesh[] = [];
     for (const [lx, ly, lz] of legPositions) {
       const leg = new THREE.Mesh(this.herbLegGeom, accentMat);
       leg.position.set(lx, ly, lz);
+      if (isTapir) leg.scale.set(1.22, 0.92, 1.22);
       leg.castShadow = true;
       bodyGroup.add(leg);
       legs.push(leg);
@@ -555,51 +685,124 @@ export class OrganismRenderer {
     const bodyGroup = new THREE.Group();
     root.add(bodyGroup);
 
+    const isPanther = speciesKind === 'shadow_panther';
+    const isLynx = speciesKind === 'frost_lynx';
+    const isJackal = speciesKind === 'amber_jackal';
+
     const torso = new THREE.Mesh(this.carnBodyGeom, bodyMat);
-    torso.position.set(0, 0.82, 0);
+    torso.position.set(0, 0.82, -0.04);
+    if (isPanther) torso.scale.set(0.95, 0.95, 1.08);
     torso.castShadow = true;
     torso.receiveShadow = true;
     bodyGroup.add(torso);
 
+    const chest = new THREE.Mesh(this.carnChestGeom, bodyMat);
+    chest.position.set(0, 0.84, 0.34);
+    chest.castShadow = true;
+    bodyGroup.add(chest);
+
+    const neck = new THREE.Mesh(this.carnNeckGeom, bodyMat);
+    neck.position.set(0, 0.98, 0.54);
+    neck.rotation.x = 0.62;
+    neck.castShadow = true;
+    bodyGroup.add(neck);
+
+    if (speciesKind === 'crimson_wolf' || isLynx) {
+      const ruff = new THREE.Mesh(this.ruffGeom, accentMat);
+      ruff.position.set(0, 0.95, 0.44);
+      ruff.scale.set(1.18, 1.04, 1.08);
+      bodyGroup.add(ruff);
+    }
+
+    const headY = isPanther ? 1.08 : 1.12;
+    const headZ = isPanther ? 0.78 : 0.74;
     const head = new THREE.Mesh(this.carnHeadGeom, bodyMat);
-    head.position.set(0, 1.12, 0.74);
+    head.position.set(0, headY, headZ);
+    if (isJackal) head.scale.set(0.86, 0.9, 1.04);
+    if (isLynx) head.scale.set(1.08, 0.94, 0.96);
     head.castShadow = true;
     bodyGroup.add(head);
 
+    if (isLynx) {
+      const cheekL = new THREE.Mesh(this.herbEarGeom, accentMat);
+      cheekL.position.set(-0.22, headY - 0.06, headZ + 0.02);
+      cheekL.rotation.z = 1.9;
+      const cheekR = new THREE.Mesh(this.herbEarGeom, accentMat);
+      cheekR.position.set(0.22, headY - 0.06, headZ + 0.02);
+      cheekR.rotation.z = -1.9;
+      bodyGroup.add(cheekL, cheekR);
+    }
+
     const snout = new THREE.Mesh(this.carnSnoutGeom, accentMat);
-    snout.position.set(0, 1.04, 1.12);
+    snout.position.set(0, headY - 0.05, headZ + (isPanther ? 0.25 : 0.3));
+    if (isJackal) snout.scale.set(0.82, 0.85, 1.22);
+    if (isPanther) snout.scale.set(1.06, 0.96, 0.82);
     snout.castShadow = true;
     bodyGroup.add(snout);
 
+    const nose = new THREE.Mesh(this.noseGeom, this.noseMat);
+    nose.position.set(0, headY - 0.03, headZ + (isJackal ? 0.5 : 0.44));
+    bodyGroup.add(nose);
+
     const earL = new THREE.Mesh(this.carnEarGeom, accentMat);
-    earL.position.set(-0.17, 1.44, 0.65);
+    earL.position.set(-0.15, headY + 0.24, headZ - 0.06);
+    earL.rotation.z = 0.16;
     const earR = new THREE.Mesh(this.carnEarGeom, accentMat);
-    earR.position.set(0.17, 1.44, 0.65);
+    earR.position.set(0.15, headY + 0.24, headZ - 0.06);
+    earR.rotation.z = -0.16;
+    if (isJackal) {
+      earL.scale.set(1.1, 1.35, 1.0);
+      earR.scale.set(1.1, 1.35, 1.0);
+    } else if (isPanther) {
+      earL.scale.set(0.95, 0.72, 0.9);
+      earR.scale.set(0.95, 0.72, 0.9);
+    }
     bodyGroup.add(earL, earR);
 
+    if (isLynx) {
+      const tuftL = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+      tuftL.position.set(-0.16, headY + 0.34, headZ - 0.06);
+      tuftL.scale.set(0.8, 0.65, 0.8);
+      const tuftR = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+      tuftR.position.set(0.16, headY + 0.34, headZ - 0.06);
+      tuftR.scale.set(0.8, 0.65, 0.8);
+      bodyGroup.add(tuftL, tuftR);
+    }
+
     const tail = new THREE.Mesh(this.carnTailGeom, accentMat);
-    tail.position.set(0, 0.92, -0.95);
-    tail.rotation.x = 0.45;
+    if (isLynx) {
+      tail.position.set(0, 0.88, -0.7);
+      tail.scale.set(0.95, 0.95, 0.38);
+      tail.rotation.x = 0.5;
+    } else if (isPanther) {
+      tail.position.set(0, 0.78, -1.04);
+      tail.scale.set(0.76, 0.76, 1.35);
+      tail.rotation.x = 0.25;
+    } else {
+      tail.position.set(0, 0.84, -0.92);
+      tail.rotation.x = 0.42;
+    }
     tail.castShadow = true;
     bodyGroup.add(tail);
 
     const eyeL = new THREE.Mesh(this.eyeGeom, this.eyeMat);
-    eyeL.position.set(-0.22, 1.18, 0.98);
+    eyeL.position.set(-0.15, headY + 0.05, headZ + 0.16);
     const eyeR = new THREE.Mesh(this.eyeGeom, this.eyeMat);
-    eyeR.position.set(0.22, 1.18, 0.98);
+    eyeR.position.set(0.15, headY + 0.05, headZ + 0.16);
     bodyGroup.add(eyeL, eyeR);
 
     const legPositions: [number, number, number][] = [
-      [-0.26, 0.56, 0.52],
-      [0.26, 0.56, 0.52],
-      [-0.26, 0.56, -0.52],
-      [0.26, 0.56, -0.52],
+      [-0.22, 0.6, 0.44],
+      [0.22, 0.6, 0.44],
+      [-0.22, 0.6, -0.46],
+      [0.22, 0.6, -0.46],
     ];
 
     const legs: THREE.Mesh[] = [];
     for (const [lx, ly, lz] of legPositions) {
       const leg = new THREE.Mesh(this.carnLegGeom, accentMat);
       leg.position.set(lx, ly, lz);
+      if (isLynx) leg.scale.set(1.18, 1.0, 1.18);
       leg.castShadow = true;
       bodyGroup.add(leg);
       legs.push(leg);
