@@ -4,6 +4,8 @@ import type { BiomeId } from './world';
 
 export type OrganismType = 'plant' | 'herbivore' | 'carnivore';
 
+export type CreatureLocomotion = 'land' | 'amphibious' | 'fish' | 'bird';
+
 export type CreatureSex = 'male' | 'female';
 
 export type CourtshipKind =
@@ -33,6 +35,8 @@ export type BehaviorState =
   | 'hunt'
   | 'mate'
   | 'sleep'
+  | 'perch'
+  | 'dive'
   | 'rest';
 
 export interface SpatialItem {
@@ -55,6 +59,7 @@ export interface PlantEntity extends SpatialItem {
 
 export interface CreatureEntity extends SpatialItem {
   type: 'herbivore' | 'carnivore';
+  locomotion: CreatureLocomotion;
   y: number;
   vx: number;
   vz: number;
@@ -98,6 +103,17 @@ export interface CreatureEntity extends SpatialItem {
   courtshipTimer: number;
   courtshipCooldown: number;
   attractionProgress: number;
+  attractedById: number | null;
+  pregnantTimer: number;
+  pregnantDuration: number;
+  pendingMateGenome: Genome | null;
+  pendingMateId: number | null;
+  altVelY: number;
+  targetAltitude: number;
+  burrowed: boolean;
+  burrowTimer: number;
+  burrowX: number;
+  burrowZ: number;
   packId: number;
   territoryX: number;
   territoryZ: number;
@@ -147,6 +163,15 @@ export interface LilyPadProp {
   hasFlower: boolean;
 }
 
+export interface RoadCritterProp {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotationY: number;
+  kind: 'beetle' | 'lizard' | 'burrow';
+}
+
 export interface RockProp {
   x: number;
   y: number;
@@ -174,7 +199,19 @@ export interface SleepSite extends SpatialItem {
   y: number;
   radius: number;
   biome: BiomeId;
-  kind: 'grove' | 'den' | 'cave';
+  kind: 'grove' | 'den' | 'cave' | 'tree_shade' | 'mudbank' | 'nest';
+}
+
+export interface BloodDroplet {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  scale: number;
 }
 
 export interface CarcassEntity extends SpatialItem {

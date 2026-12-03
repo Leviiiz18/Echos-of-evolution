@@ -114,7 +114,7 @@ float sMicro = terrainSnoise(wp * 9.5);
 float snowMask = smoothstep(0.62, 0.84, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
 float sandMask = smoothstep(0.08, 0.22, diffuseColor.r - diffuseColor.b) * (1.0 - snowMask);
 float slope = clamp(1.0 - normalize(vTerrainWorldNormal).y, 0.0, 1.0);
-float cliffMask = smoothstep(0.14, 0.34, slope);
+float cliffMask = smoothstep(0.48, 0.84, slope);
 
 // Geological stratified cliff rock on steeper slopes
 float strataWave = sin(vTerrainWorldPos.y * 2.8 + sMed * 2.4 + sFine * 0.5);
@@ -151,7 +151,7 @@ float organicGrain = sBroad * 0.055 + (sFine * 0.055 + sMicro * 0.036) * nearFad
 diffuseColor.rgb *= 1.0 + organicGrain * (1.0 - snowMask * 0.72);
 
 // Shore & rain wetness
-float shoreWet = smoothstep(${(4.2 + 0.5).toFixed(2)}, ${(4.2 - 0.2).toFixed(2)}, vTerrainWorldPos.y);
+float shoreWet = smoothstep(${(WATER_LEVEL + 0.5).toFixed(2)}, ${(WATER_LEVEL - 0.2).toFixed(2)}, vTerrainWorldPos.y);
 float surfaceWet = clamp(uRainWetness * 0.85 + shoreWet * 0.72, 0.0, 1.0);
 diffuseColor.rgb *= mix(1.0, 0.76, surfaceWet * 0.55);
 
@@ -204,7 +204,7 @@ normal = normalize(normal + bumpView);`
 
     // Valley water shader plane covering the streamed chunk span with per-biome/river coloring
     const span = (this.viewRadius * 2 + 1) * this.chunkSize;
-    const waterGeom = new THREE.PlaneGeometry(span, span, 72, 72);
+    const waterGeom = new THREE.PlaneGeometry(span, span, 160, 160);
     waterGeom.rotateX(-Math.PI / 2);
     const wCount = waterGeom.attributes.position.count;
     waterGeom.setAttribute(
@@ -317,12 +317,22 @@ normal = normalize(normal + bumpView);`
         biome === 'temperate_forest' ||
         biome === 'rainforest' ||
         biome === 'taiga';
+      const isSwamp = biome === 'swamp';
 
-      // Forest rivers turn lush jade/emerald-teal; alpine/open lakes stay clear cerulean blue
-      const forestBlend = Math.min(1, river * 0.85 + (isForest ? 0.65 : 0));
-      const r = 0.05 * (1 - forestBlend) + 0.04 * forestBlend;
-      const g = 0.23 * (1 - forestBlend) + 0.34 * forestBlend;
-      const b = 0.38 * (1 - forestBlend) + 0.22 * forestBlend;
+      // Swamps take a dark peat-moss murky olive tint; forest rivers turn lush jade/emerald-teal; alpine/open lakes stay clear cerulean blue
+      let r = 0.05;
+      let g = 0.23;
+      let b = 0.38;
+      if (isSwamp) {
+        r = 0.09;
+        g = 0.2;
+        b = 0.11;
+      } else {
+        const forestBlend = Math.min(1, river * 0.88 + (isForest ? 0.72 : 0));
+        r = 0.05 * (1 - forestBlend) + 0.04 * forestBlend;
+        g = 0.23 * (1 - forestBlend) + 0.34 * forestBlend;
+        b = 0.38 * (1 - forestBlend) + 0.22 * forestBlend;
+      }
 
       tint.setXYZ(i, r, g, b);
       depth.setX(i, Math.max(0, WATER_LEVEL - h));

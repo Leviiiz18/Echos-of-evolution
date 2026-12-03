@@ -6,8 +6,8 @@ import type { CreatureEntity } from '../types/organism';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
 import type { SteeringIntent } from './InteractionSystem';
 
-const MAX_HERBIVORE_POPULATION = 115;
-const MAX_CARNIVORE_POPULATION = 26;
+const MAX_HERBIVORE_POPULATION = 145;
+const MAX_CARNIVORE_POPULATION = 42;
 const MATE_RANGE_MULTIPLIER = 1.2;
 const MATE_PAIR_RADIUS = 3.4;
 const PLAYER_COURT_RADIUS = 16;
@@ -131,6 +131,8 @@ export class ReproductionSystem {
     parentB.mateId = parentA.id;
     parentA.attractionProgress = 0;
     parentB.attractionProgress = 0;
+    parentA.attractedById = null;
+    parentB.attractedById = null;
     parentA.courtshipTimer = 0;
     parentB.courtshipTimer = 0;
     parentA.state = 'wander';
@@ -181,25 +183,167 @@ export class ReproductionSystem {
   }
 
   /**
-   * Handles active player courtship ("rizz") toward the nearest opposite-sex
-   * adult of the same species: triggers authentic species-specific display,
-   * raises target attraction, and pairs once attraction reaches 100%.
+   * Begins gestation/pregnancy on the female partner (player or AI mate) instead
+   * of an instantaneous birth; both Mother & Father remain bonded during pregnancy.
    */
-  stepPlayerCourtship(
-    player: CreatureEntity,
-    courtTriggered: boolean,
-    sameSpeciesGrid: SpatialGrid<CreatureEntity>,
+  private beginPregnancyPair(
+    parentA: CreatureEntity,
+    parentB: CreatureEntity,
+    _rng: SeededRandom
+  ): void {
+    const type = parentA.type;
+    const energyCostRatio = 0.24;
+    parentA.energy = Math.max(
+      10,
+      parentA.energy - parentA.maxEnergy * energyCostRatio
+    );
+    parentB.energy = Math.max(
+      10,
+      parentB.energy - parentB.maxEnergy * energyCostRatio
+    );
+
+    const cooldown = type === 'herbivore' ? 28 : 34;
+    parentA.reproCooldown = cooldown;
+    parentB.reproCooldown = cooldown;
+    parentA.mateId = parentB.id;
+    parentB.mateId = parentA.id;
+    parentA.attractionProgress = 0;
+    parentB.attractionProgress = 0;
+    parentA.attractedById = null;
+    parentB.attractedById = null;
+    parentA.courtshipTimer = 0;
+    parentB.courtshipTimer = 0;
+
+    const mother = parentA.sex === 'female' ? parentA : parentB;
+    const father = mother.id === parentA.id ? parentB : parentA;
+    const gestationSec =
+      mother.locomotion === 'bird' ? 10.0 : type === 'herbivore' ? 13.0 : 15.0;
+
+    mother.pregnantTimer = gestationSec;
+    mother.pregnantDuration = gestationSec;
+    mother.pendingMateGenome = father.genome;
+    mother.pendingMateId = father.id;
+    mother.brainDecision = 'Pregnant';
+    father.brainDecision = 'With Partner';
+  }
+
+  /**
+   * Advances pregnancy gestation timers and delivers newborn offspring cleanly
+   * once gestation reaches term, keeping newborns beside Mother & Father without stacking.
+   */
+  stepPregnancies(
+    type: 'herbivore' | 'carnivore',
     list: CreatureEntity[],
+    creatureById: Map<number, CreatureEntity>,
     terrain: TerrainGenerator,
     factory: OrganismFactory,
     rng: SeededRandom,
     dt: number
-  ): PlayerCourtshipResult {
+  ): { child: CreatureEntity; mutationsApplied: number; motherId: number }[] {
+    const deliveries: {
+      child: CreatureEntity;
+      mutationsApplied: number;
+      motherId: number;
+    }[] = [];
     const cap =
-      player.type === 'herbivore'
-        ? MAX_HERBIVORE_POPULATION
-        : MAX_CARNIVORE_POPULATION;
+      type === 'herbivore' ? MAX_HERBIVORE_POPULATION : MAX_CARNIVORE_POPULATION;
+    let aliveCount = 0;
+    for (let i = 0; i < list.length; i++) if (list[i].alive) aliveCount++;
 
+    for (let i = 0; i < list.length; i++) {
+      const mother = list[i];
+      if (!mother.alive || mother.pregnantTimer <= 0) continue;
+      mother.pregnantTimer = Math.max(0, mother.pregnantTimer - dt);
+      if (mother.pregnantTimer > 0) continue;
+
+      mother.pregnantDuration = 0;
+      const father =
+        mother.pendingMateId !== null
+          ? creatureById.get(mother.pendingMateId) ?? null
+          : null;
+      const fatherGenome = mother.pendingMateGenome ?? father?.genome ?? mother.genome;
+      const fatherId = father?.id ?? mother.pendingMateId ?? mother.id;
+      mother.pendingMateGenome = null;
+      mother.pendingMateId = null;
+
+      const isPlayerParented =
+        mother.playerControlled || Boolean(father?.playerControlled);
+      if (aliveCount >= (isPlayerParented ? cap + 8 : cap)) continue;
+
+      const rawGenome = crossoverGenomes(mother.genome, fatherGenome, rng);
+      const { genome: childGenome, mutationsApplied } = mutateGenome(rawGenome, rng);
+      const generation = Math.max(mother.generation, father?.generation ?? 1) + 1;
+      const angle = rng.range(0, Math.PI * 2);
+      const bx = mother.x + Math.cos(angle) * 2.4;
+      const bz = mother.z + Math.sin(angle) * 2.4;
+
+      const offspringOpts = {
+        genome: childGenome,
+        generation,
+        lineageId: mother.lineageId,
+        parentIds: [mother.id, fatherId] as [number, number],
+      };
+
+      const child =
+        mother.locomotion === 'bird'
+          ? factory.createBird(
+              mother.speciesKind as 'golden_eagle' | 'rock_pigeon' | 'coastal_gull',
+              terrain,
+              rng,
+              { x: bx, z: bz },
+              offspringOpts
+            )
+          : mother.locomotion === 'amphibious'
+            ? factory.createCrocodile(
+                terrain,
+                rng,
+                { x: bx, z: bz },
+                {
+                  packId: mother.packId,
+                  territoryX: mother.territoryX,
+                  territoryZ: mother.territoryZ,
+                },
+                offspringOpts
+              )
+            : mother.locomotion === 'fish'
+              ? factory.createFish(terrain, rng, { x: bx, z: bz }, offspringOpts)
+              : type === 'herbivore'
+                ? factory.createHerbivore(terrain, rng, { x: bx, z: bz }, offspringOpts)
+                : factory.createCarnivore(
+                    terrain,
+                    rng,
+                    { x: bx, z: bz },
+                    {
+                      packId: mother.packId,
+                      territoryX: mother.territoryX,
+                      territoryZ: mother.territoryZ,
+                    },
+                    offspringOpts
+                  );
+
+      mother.offspringCount += 1;
+      if (father) father.offspringCount += 1;
+      list.push(child);
+      aliveCount++;
+      deliveries.push({ child, mutationsApplied, motherId: mother.id });
+    }
+
+    return deliveries;
+  }
+
+  /**
+   * Handles active player courtship ("rizz") toward the nearest opposite-sex
+   * adult of the same species: [E] attracts incrementally up to 100% (releasing
+   * scent signal once fully attracted); pressing [M] initiates mating & pregnancy.
+   */
+  stepPlayerCourtship(
+    player: CreatureEntity,
+    courtTriggered: boolean,
+    mateTriggered: boolean,
+    sameSpeciesGrid: SpatialGrid<CreatureEntity>,
+    rng: SeededRandom,
+    dt: number
+  ): { started: boolean; target: CreatureEntity | null; mated: boolean } {
     const targetMatch = sameSpeciesGrid.findNearest(
       player.x,
       player.z,
@@ -218,8 +362,8 @@ export class ReproductionSystem {
     ) {
       started = true;
       player.courtshipTimer = 1.65;
-      player.courtshipCooldown = 2.0;
-      player.energy = Math.max(0, player.energy - 2.5);
+      player.courtshipCooldown = 1.8;
+      player.energy = Math.max(0, player.energy - 2.2);
 
       if (target) {
         const dist = Math.sqrt(targetMatch!.distanceSq);
@@ -228,56 +372,83 @@ export class ReproductionSystem {
           0.65 +
           0.35 * (player.health / Math.max(1, player.maxHealth)) +
           0.2 * (player.energy / Math.max(1, player.maxEnergy));
-        const gain = (32 + closeness * 18) * vitality;
+        const gain = (20 + closeness * 12) * vitality;
         target.attractionProgress = Math.min(100, target.attractionProgress + gain);
         target.targetId = player.id;
         target.state = 'mate';
-        target.brainDecision =
-          target.attractionProgress >= 75 ? 'Attracted' : 'Observing Courtship';
+        if (target.attractionProgress >= 100) {
+          target.attractedById = player.id;
+          target.brainDecision = 'Attracted (Press M)';
+        } else {
+          target.brainDecision =
+            target.attractionProgress >= 70 ? 'Attracted' : 'Observing Courtship';
+        }
         if (target.attractionProgress >= 45) {
           target.courtshipTimer = Math.max(target.courtshipTimer, 1.35);
         }
       }
     }
 
-    // Gradual passive allure while player is actively performing courtship nearby
+    // Gradual passive allure while player is performing display nearby
     if (target && player.courtshipTimer > 0 && targetMatch!.distanceSq <= 100) {
-      target.attractionProgress = Math.min(100, target.attractionProgress + 16 * dt);
+      target.attractionProgress = Math.min(100, target.attractionProgress + 12 * dt);
+      if (target.attractionProgress >= 100) {
+        target.attractedById = player.id;
+        target.brainDecision = 'Attracted (Press M)';
+      }
       target.heading = Math.atan2(player.x - target.x, player.z - target.z);
     }
 
+    // Explicit [M] to mate once partner is 100% attracted & nearby (initiates pregnancy)
     if (
+      mateTriggered &&
       target &&
       target.attractionProgress >= 100 &&
-      targetMatch!.distanceSq <= (MATE_PAIR_RADIUS * 2.2) ** 2 &&
+      targetMatch!.distanceSq <= (MATE_PAIR_RADIUS * 2.4) ** 2 &&
       player.reproCooldown <= 0 &&
       target.reproCooldown <= 0 &&
-      list.filter((c) => c.alive).length < cap
+      player.pregnantTimer <= 0 &&
+      target.pregnantTimer <= 0
     ) {
-      const { child } = this.spawnOffspringPair(
-        player.type,
-        player,
-        target,
-        list,
-        terrain,
-        factory,
-        rng
-      );
-      return { started, target, mated: true, child };
+      this.beginPregnancyPair(player, target, rng);
+      return { started, target, mated: true };
     }
 
-    return { started, target, mated: false, child: null };
+    return { started, target, mated: false };
   }
 
   /**
-   * Keeps mother, father, and juvenile children together as a family;
-   * once a child grows into an adult, it leaves its parents to establish its own life.
+   * Keeps attracted mates, Mother, Father, and juvenile children together as a
+   * spaced family group; once a child grows into an adult, it leaves its parents.
    */
   findFamilyIntent(
     creature: CreatureEntity,
     creatureById: Map<number, CreatureEntity>
   ): SteeringIntent | null {
-    // 1. Juvenile children stay closely with Mother & Father
+    // 0. Fully attracted opposite-sex partner stays beside suitor showing scent attraction until mating
+    if (creature.attractedById !== null && creature.attractionProgress >= 100) {
+      const suitor = creatureById.get(creature.attractedById);
+      if (suitor && suitor.alive) {
+        const dSq =
+          (suitor.x - creature.x) ** 2 + (suitor.z - creature.z) ** 2;
+        if (dSq > 4.2 * 4.2 && dSq < 48 * 48) {
+          creature.state = 'mate';
+          creature.targetId = suitor.id;
+          creature.brainDecision = 'Attracted (Press M)';
+          return {
+            desiredHeading: Math.atan2(
+              suitor.x - creature.x,
+              suitor.z - creature.z
+            ),
+            targetSpeed: creature.maxSpeed * 0.65,
+          };
+        }
+      } else {
+        creature.attractedById = null;
+      }
+    }
+
+    // 1. Juvenile children stay in a spaced group with Mother & Father
     if (creature.parentIds && creature.age < creature.maturityAge) {
       let closestParent: CreatureEntity | null = null;
       let closestDistSq = Infinity;
@@ -391,17 +562,18 @@ export class ReproductionSystem {
     for (let i = 0; i < list.length; i++) {
       if (aliveCount + births >= cap) break;
       const parentA = list[i];
-      if (!this.canReproduce(parentA)) continue;
+      if (!this.canReproduce(parentA) || parentA.playerControlled) continue;
+      if (parentA.pregnantTimer > 0) continue;
 
-      const searchRadius = parentA.playerControlled
-        ? MATE_PAIR_RADIUS * 1.45
-        : MATE_PAIR_RADIUS;
+      const searchRadius = MATE_PAIR_RADIUS;
       const maxDistSq = searchRadius * searchRadius;
       const mateMatch = sameSpeciesGrid.findNearest(
         parentA.x,
         parentA.z,
         searchRadius,
         (other) =>
+          !other.playerControlled &&
+          other.pregnantTimer <= 0 &&
           this.isCompatibleMate(parentA, other) &&
           this.canReproduce(other) &&
           (other.x - parentA.x) ** 2 + (other.z - parentA.z) ** 2 <= maxDistSq

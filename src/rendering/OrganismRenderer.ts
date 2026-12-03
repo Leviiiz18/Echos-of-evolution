@@ -4,6 +4,7 @@ import {
   type SpeciesKind,
 } from '../entities/SpeciesCatalog';
 import type {
+  BloodDroplet,
   CarcassEntity,
   CreatureEntity,
   CreatureSex,
@@ -18,6 +19,9 @@ interface CreatureRig {
   nameSprite: THREE.Sprite;
   sleepSprite: THREE.Sprite;
   birthSprite: THREE.Sprite;
+  scentSprite: THREE.Sprite;
+  scentRing: THREE.Mesh;
+  sightRing: THREE.Mesh;
   bodyMeshes: THREE.Mesh[];
   accentMeshes: THREE.Mesh[];
   speciesKind: SpeciesKind;
@@ -93,6 +97,12 @@ export class OrganismRenderer {
   private readonly invQuat = new THREE.Quaternion();
   private readonly sleepLabelMat: THREE.SpriteMaterial;
   private readonly birthLabelMat: THREE.SpriteMaterial;
+  private readonly scentLabelMat: THREE.SpriteMaterial;
+  private readonly scentRingGeom: THREE.BufferGeometry;
+  private readonly scentRingMat: THREE.MeshBasicMaterial;
+  private readonly sightRingMat: THREE.MeshBasicMaterial;
+  private readonly bloodMesh: THREE.InstancedMesh;
+  private readonly bloodDummy = new THREE.Object3D();
 
   constructor() {
     // Organic sculpted herbivore geometries (rounded torso, tapered limbs, neck & muzzle)
@@ -284,6 +294,69 @@ export class OrganismRenderer {
       depthTest: true,
     });
     this.sharedMaterials.push(this.birthLabelMat);
+
+    // Scent / Attracted "[M] Mate" floating sprite + scent halo ring
+    const sCanvas = document.createElement('canvas');
+    sCanvas.width = 216;
+    sCanvas.height = 56;
+    const sCtx = sCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.clearRect(0, 0, 216, 56);
+      sCtx.fillStyle = 'rgba(18, 42, 34, 0.9)';
+      sCtx.strokeStyle = '#7ef7b0';
+      sCtx.lineWidth = 3;
+      sCtx.beginPath();
+      sCtx.roundRect(8, 8, 200, 40, 20);
+      sCtx.fill();
+      sCtx.stroke();
+      sCtx.font = 'bold 20px Inter, Segoe UI, sans-serif';
+      sCtx.textAlign = 'center';
+      sCtx.textBaseline = 'middle';
+      sCtx.fillStyle = '#c8ffe0';
+      sCtx.fillText('♥ Scent [M] Mate', 108, 29);
+    }
+    const sTex = new THREE.CanvasTexture(sCanvas);
+    sTex.needsUpdate = true;
+    this.nameLabelTextures.push(sTex);
+    this.scentLabelMat = new THREE.SpriteMaterial({
+      map: sTex,
+      transparent: true,
+      depthTest: true,
+    });
+    this.scentRingGeom = new THREE.RingGeometry(0.8, 1.08, 24);
+    this.scentRingGeom.rotateX(-Math.PI / 2);
+    this.scentRingMat = new THREE.MeshBasicMaterial({
+      color: 0xff8ad4,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.sightRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.sharedGeometries.push(this.scentRingGeom);
+    this.sharedMaterials.push(
+      this.scentLabelMat,
+      this.scentRingMat,
+      this.sightRingMat
+    );
+
+    // Combat blood splatter instanced droplets
+    const bloodGeom = new THREE.SphereGeometry(1, 5, 4);
+    const bloodMat = new THREE.MeshStandardMaterial({
+      color: 0x990b17,
+      roughness: 0.28,
+      metalness: 0.1,
+    });
+    this.bloodMesh = new THREE.InstancedMesh(bloodGeom, bloodMat, 220);
+    this.bloodMesh.frustumCulled = false;
+    this.bloodMesh.count = 0;
+    this.sharedGeometries.push(bloodGeom);
+    this.sharedMaterials.push(bloodMat);
+    this.group.add(this.bloodMesh);
   }
 
   clearRigs(): void {
@@ -303,7 +376,8 @@ export class OrganismRenderer {
     cameraQuaternion?: THREE.Quaternion,
     possessedCreature?: CreatureEntity | null,
     hoveredCreatureId: number | null = null,
-    carcasses: CarcassEntity[] = []
+    carcasses: CarcassEntity[] = [],
+    bloodDroplets: BloodDroplet[] = []
   ): void {
     this.playerRing.visible = false;
     this.activePreyIds.clear();
@@ -332,6 +406,54 @@ export class OrganismRenderer {
       hoveredCreatureId
     );
     this.syncCarcasses(carcasses);
+    this.syncBlood(bloodDroplets);
+  }
+
+  private syncBlood(droplets: BloodDroplet[]): void {
+    const count = Math.min(220, droplets.length);
+    for (let i = 0; i < count; i++) {
+      const b = droplets[i];
+      const fade = Math.max(0.25, b.life / Math.max(0.1, b.maxLife));
+      const grounded = b.vy === 0;
+      this.bloodDummy.position.set(b.x, b.y, b.z);
+      this.bloodDummy.rotation.set(0, i * 0.7, 0);
+      this.bloodDummy.scale.set(
+        b.scale * (grounded ? 1.55 : 0.85) * fade,
+        b.scale * (grounded ? 0.25 : 1.05) * fade,
+        b.scale * (grounded ? 1.55 : 0.85) * fade
+      );
+      this.bloodDummy.updateMatrix();
+      this.bloodMesh.setMatrixAt(i, this.bloodDummy.matrix);
+    }
+    this.bloodMesh.count = count;
+    this.bloodMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private createRigForSpecies(
+    speciesKind: SpeciesKind,
+    coatHueShift: number,
+    sex: CreatureSex,
+    trophic: 'herbivore' | 'carnivore'
+  ): CreatureRig {
+    if (speciesKind === 'swamp_croc') {
+      return this.createCrocodileRig(speciesKind, coatHueShift);
+    }
+    if (speciesKind === 'river_trout') {
+      return this.createFishRig(speciesKind, coatHueShift);
+    }
+    if (speciesKind === 'steppe_rodent') {
+      return this.createRodentRig(speciesKind, coatHueShift);
+    }
+    if (
+      speciesKind === 'golden_eagle' ||
+      speciesKind === 'rock_pigeon' ||
+      speciesKind === 'coastal_gull'
+    ) {
+      return this.createBirdRig(speciesKind, coatHueShift);
+    }
+    return trophic === 'herbivore'
+      ? this.createHerbivoreRig(speciesKind, coatHueShift, sex)
+      : this.createCarnivoreRig(speciesKind, coatHueShift);
   }
 
   private syncCarcasses(carcasses: CarcassEntity[]): void {
@@ -341,14 +463,19 @@ export class OrganismRenderer {
       this.activeCarcassIds.add(car.id);
       let rig = this.carcassRigs.get(car.id);
       if (!rig) {
-        rig =
-          car.type === 'herbivore'
-            ? this.createHerbivoreRig(car.speciesKind, car.coatHueShift, 'female')
-            : this.createCarnivoreRig(car.speciesKind, car.coatHueShift);
+        rig = this.createRigForSpecies(
+          car.speciesKind,
+          car.coatHueShift,
+          'female',
+          car.type
+        );
         rig.healthBar.visible = false;
         rig.nameSprite.visible = false;
         rig.sleepSprite.visible = false;
         rig.birthSprite.visible = false;
+        rig.scentSprite.visible = false;
+        rig.scentRing.visible = false;
+        rig.sightRing.visible = false;
         this.carcassRigs.set(car.id, rig);
         this.group.add(rig.root);
       }
@@ -401,14 +528,12 @@ export class OrganismRenderer {
       }
 
       if (!rig) {
-        rig =
-          c.type === 'herbivore'
-            ? this.createHerbivoreRig(
-                c.speciesKind,
-                c.genome.coatHueShift,
-                c.sex
-              )
-            : this.createCarnivoreRig(c.speciesKind, c.genome.coatHueShift);
+        rig = this.createRigForSpecies(
+          c.speciesKind,
+          c.genome.coatHueShift,
+          c.sex,
+          c.type
+        );
         rig.root.traverse((obj) => {
           obj.userData.creatureId = c.id;
         });
@@ -421,9 +546,12 @@ export class OrganismRenderer {
         this.playerRing.position.set(c.x, c.y + 0.1, c.z);
       }
 
-      rig.root.position.set(c.x, c.y, c.z);
+      const renderY = c.burrowed ? c.y - 0.34 : c.y;
+      rig.root.position.set(c.x, renderY, c.z);
       rig.root.rotation.y = c.heading;
-      rig.root.scale.setScalar(c.genome.sizeGene * c.growthScale);
+      rig.root.scale.setScalar(
+        c.burrowed ? c.genome.sizeGene * 0.45 : c.genome.sizeGene * c.growthScale
+      );
 
       // Stride, hunter pounce jump, and herbivore swift dash animations
       const speedNorm = c.maxSpeed > 0 ? Math.min(1.6, c.speed / c.maxSpeed) : 0;
@@ -527,8 +655,46 @@ export class OrganismRenderer {
       rig.bodyGroup.rotation.x = pitch;
       rig.bodyGroup.rotation.z = roll;
       rig.bodyGroup.scale.set(1, stretchY, stretchZ);
-      rig.sleepSprite.visible = sleeping;
-      if (sleeping) {
+      rig.sleepSprite.visible = sleeping || c.state === 'perch';
+      if (c.locomotion === 'bird') {
+        const perched = sleeping || c.state === 'perch';
+        const diving = c.state === 'dive';
+        rig.bodyGroup.position.y = perched ? 0.16 : 0.4;
+        rig.bodyGroup.rotation.x = perched
+          ? -0.24
+          : diving
+            ? 0.56
+            : c.altVelY > 1
+              ? -0.22
+              : 0.04;
+        rig.bodyGroup.rotation.z = perched ? 0 : -c.turnRate * 0.05;
+        if (perched) {
+          rig.legs[0].rotation.z = 1.05;
+          rig.legs[1].rotation.z = -1.05;
+        } else if (diving) {
+          rig.legs[0].rotation.z = 0.75;
+          rig.legs[1].rotation.z = -0.75;
+        } else {
+          const flap = Math.sin(c.age * 11 + c.id) * 0.65;
+          rig.legs[0].rotation.z = -flap;
+          rig.legs[1].rotation.z = flap;
+        }
+      } else if (c.locomotion === 'fish') {
+        rig.bodyGroup.position.y = 0;
+        rig.bodyGroup.rotation.x = 0;
+        rig.bodyGroup.rotation.z = 0;
+        rig.legs[0].rotation.y = Math.sin(c.stridePhase * 2.2) * 0.42;
+      } else if (c.locomotion === 'amphibious') {
+        rig.bodyGroup.position.y = sleeping ? -0.05 : 0.05;
+        rig.bodyGroup.rotation.x = 0;
+        rig.bodyGroup.rotation.z = 0;
+        for (let l = 0; l < 4; l++) {
+          rig.legs[l].rotation.x = sleeping ? 0 : (l % 2 === 0 ? 1 : -1) * swing * 0.65;
+        }
+        if (rig.legs[4]) {
+          rig.legs[4].rotation.y = sleeping ? 0 : Math.sin(c.stridePhase * 1.3) * 0.36;
+        }
+      } else if (sleeping) {
         rig.sleepSprite.position.set(0, 1.55 + Math.sin(c.age * 2.2) * 0.14, 0.25);
         rig.legs[0].rotation.x = -1.15;
         rig.legs[1].rotation.x = -1.15;
@@ -539,6 +705,37 @@ export class OrganismRenderer {
         rig.legs[1].rotation.x = -swing * legSwingScale;
         rig.legs[2].rotation.x = -swing * legSwingScale;
         rig.legs[3].rotation.x = swing * legSwingScale;
+      }
+
+      const showScent =
+        c.attractionProgress >= 100 && c.attractedById !== null && c.mateId === null;
+      rig.scentSprite.visible = showScent;
+      rig.scentRing.visible = showScent;
+      if (showScent) {
+        const pulse = 1 + Math.sin(c.age * 4.5) * 0.14;
+        rig.scentRing.scale.setScalar(pulse);
+        rig.scentSprite.position.set(0, 2.75 + Math.sin(c.age * 3.5) * 0.1, 0);
+      }
+
+      // Bird Aerial Clear-Sight: clearly highlights emerged rodents, fish & exposed small prey
+      const viewerIsBird =
+        Boolean(possessedCreature && possessedCreature.alive && possessedCreature.locomotion === 'bird');
+      const isAerialExposedPrey =
+        c.alive &&
+        !c.burrowed &&
+        c.locomotion !== 'bird' &&
+        (c.speciesKind === 'steppe_rodent' ||
+          c.locomotion === 'fish' ||
+          (!c.camouflaged && c.growthScale <= 0.92));
+      const showSight =
+        viewerIsBird &&
+        possessedCreature!.id !== c.id &&
+        isAerialExposedPrey;
+      rig.sightRing.visible = showSight;
+      if (showSight) {
+        const altScale = c.speciesKind === 'steppe_rodent' ? 2.6 : 1.75;
+        const sightPulse = altScale + Math.sin(c.age * 6.5 + c.id) * 0.25;
+        rig.sightRing.scale.setScalar(sightPulse);
       }
 
       // Show health bar ONLY during active hunting / combat (hidden while camouflaged in tall grass)
@@ -608,17 +805,20 @@ export class OrganismRenderer {
         }
       }
 
-      // Show floating animal name ONLY when hovered or genuinely near the player's animal
+      // Show floating animal name when hovered, near land player, or exposed below a possessed bird
       let showName = hoveredCreatureId === c.id;
       if (
         !showName &&
         possessedCreature &&
         possessedCreature.alive &&
-        c.id !== possessedCreature.id
+        c.id !== possessedCreature.id &&
+        !c.burrowed
       ) {
         const dx = c.x - possessedCreature.x;
         const dz = c.z - possessedCreature.z;
-        if (dx * dx + dz * dz <= 14 * 14) {
+        const maxNameDist =
+          possessedCreature.locomotion === 'bird' && isAerialExposedPrey ? 52 : 14;
+        if (dx * dx + dz * dz <= maxNameDist * maxNameDist) {
           showName = true;
         }
       }
@@ -712,6 +912,370 @@ export class OrganismRenderer {
     sprite.visible = false;
     sprite.raycast = () => {};
     return sprite;
+  }
+
+  private createScentIndicators(): {
+    scentSprite: THREE.Sprite;
+    scentRing: THREE.Mesh;
+    sightRing: THREE.Mesh;
+  } {
+    const scentSprite = new THREE.Sprite(this.scentLabelMat);
+    scentSprite.position.set(0, 2.75, 0);
+    scentSprite.scale.set(2.3, 0.6, 1);
+    scentSprite.visible = false;
+    scentSprite.raycast = () => {};
+
+    const scentRing = new THREE.Mesh(this.scentRingGeom, this.scentRingMat);
+    scentRing.position.set(0, 0.12, 0);
+    scentRing.visible = false;
+    scentRing.raycast = () => {};
+
+    const sightRing = new THREE.Mesh(this.scentRingGeom, this.sightRingMat);
+    sightRing.position.set(0, 0.2, 0);
+    sightRing.visible = false;
+    sightRing.raycast = () => {};
+    return { scentSprite, scentRing, sightRing };
+  }
+
+  private createRodentRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
+    );
+    const root = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    root.add(bodyGroup);
+
+    const torso = new THREE.Mesh(this.herbBodyGeom, bodyMat);
+    torso.position.set(0, 0.3, 0);
+    torso.scale.set(0.65, 0.62, 0.72);
+    torso.castShadow = true;
+    bodyGroup.add(torso);
+
+    const belly = new THREE.Mesh(this.herbBellyGeom, accentMat);
+    belly.position.set(0, 0.24, 0.02);
+    belly.scale.set(0.55, 0.45, 0.62);
+    bodyGroup.add(belly);
+
+    const head = new THREE.Mesh(this.herbHeadGeom, bodyMat);
+    head.position.set(0, 0.39, 0.34);
+    head.scale.set(0.75, 0.72, 0.85);
+    bodyGroup.add(head);
+
+    const earL = new THREE.Mesh(this.herbEarGeom, accentMat);
+    earL.position.set(0.11, 0.54, 0.26);
+    earL.scale.set(1.25, 0.9, 1.0);
+    const earR = new THREE.Mesh(this.herbEarGeom, accentMat);
+    earR.position.set(-0.11, 0.54, 0.26);
+    earR.scale.set(1.25, 0.9, 1.0);
+    bodyGroup.add(earL, earR);
+
+    const eyeL = new THREE.Mesh(this.eyeGeom, this.eyeMat);
+    eyeL.position.set(0.09, 0.43, 0.42);
+    const eyeR = new THREE.Mesh(this.eyeGeom, this.eyeMat);
+    eyeR.position.set(-0.09, 0.43, 0.42);
+    bodyGroup.add(eyeL, eyeR);
+
+    const legs: THREE.Mesh[] = [];
+    for (const [lx, lz] of [
+      [-0.14, 0.2],
+      [0.14, 0.2],
+      [-0.15, -0.22],
+      [0.15, -0.22],
+    ] as const) {
+      const leg = new THREE.Mesh(this.herbLegGeom, bodyMat);
+      leg.position.set(lx, 0.16, lz);
+      leg.scale.set(0.7, 0.42, 0.7);
+      bodyGroup.add(leg);
+      legs.push(leg);
+    }
+
+    const tail = new THREE.Mesh(this.herbTailGeom, accentMat);
+    tail.position.set(0, 0.28, -0.44);
+    tail.rotation.x = 1.1;
+    tail.scale.set(0.55, 2.2, 0.55);
+    bodyGroup.add(tail);
+
+    const { healthBar, healthFill } = this.createHealthBar();
+    const nameSprite = this.createNameSprite(speciesKind);
+    const sleepSprite = this.createSleepSprite();
+    const birthSprite = this.createBirthSprite();
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
+
+    return {
+      root,
+      bodyGroup,
+      legs,
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
+      bodyMeshes: [torso, head, ...legs],
+      accentMeshes: [belly, earL, earR, tail],
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
+  }
+
+  private createCrocodileRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
+    );
+    const root = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    root.add(bodyGroup);
+
+    const torso = new THREE.Mesh(this.carnBodyGeom, bodyMat);
+    torso.position.set(0, 0.34, 0);
+    torso.scale.set(1.22, 0.62, 1.5);
+    torso.castShadow = true;
+    bodyGroup.add(torso);
+
+    // Armored dorsal scutes down spine
+    for (let s = -2; s <= 2; s++) {
+      const scute = new THREE.Mesh(this.herbHornTipGeom, accentMat);
+      scute.position.set(0, 0.56, s * 0.28);
+      scute.scale.set(1.6, 0.52, 1.4);
+      bodyGroup.add(scute);
+    }
+
+    const head = new THREE.Mesh(this.carnHeadGeom, bodyMat);
+    head.position.set(0, 0.36, 0.92);
+    head.scale.set(1.05, 0.58, 1.2);
+    bodyGroup.add(head);
+
+    const jaw = new THREE.Mesh(this.carnSnoutGeom, bodyMat);
+    jaw.position.set(0, 0.34, 1.38);
+    jaw.scale.set(1.05, 0.52, 1.85);
+    bodyGroup.add(jaw);
+
+    const eyeL = new THREE.Mesh(this.eyeGeom, this.eyeMat);
+    eyeL.position.set(-0.16, 0.49, 1.02);
+    const eyeR = new THREE.Mesh(this.eyeGeom, this.eyeMat);
+    eyeR.position.set(0.16, 0.49, 1.02);
+    bodyGroup.add(eyeL, eyeR);
+
+    const legs: THREE.Mesh[] = [];
+    for (const [lx, lz] of [
+      [-0.44, 0.55],
+      [0.44, 0.55],
+      [-0.44, -0.52],
+      [0.44, -0.52],
+    ] as const) {
+      const leg = new THREE.Mesh(this.carnLegGeom, accentMat);
+      leg.position.set(lx, 0.32, lz);
+      leg.scale.set(1.2, 0.48, 1.2);
+      leg.rotation.z = Math.sign(lx) * 0.55;
+      bodyGroup.add(leg);
+      legs.push(leg);
+    }
+
+    const tail = new THREE.Mesh(this.carnTailGeom, accentMat);
+    tail.position.set(0, 0.3, -1.35);
+    tail.scale.set(1.3, 0.65, 1.7);
+    bodyGroup.add(tail);
+    legs.push(tail);
+
+    const { healthBar, healthFill } = this.createHealthBar();
+    const nameSprite = this.createNameSprite(speciesKind);
+    const sleepSprite = this.createSleepSprite();
+    const birthSprite = this.createBirthSprite();
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
+
+    return {
+      root,
+      bodyGroup,
+      legs,
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
+      bodyMeshes: [torso, head, jaw],
+      accentMeshes: [tail],
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
+  }
+
+  private createFishRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
+    );
+    const root = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    root.add(bodyGroup);
+
+    const body = new THREE.Mesh(this.herbBodyGeom, bodyMat);
+    body.scale.set(0.42, 0.62, 0.92);
+    bodyGroup.add(body);
+
+    const belly = new THREE.Mesh(this.herbBellyGeom, accentMat);
+    belly.position.set(0, -0.06, 0);
+    belly.scale.set(0.38, 0.45, 0.86);
+    bodyGroup.add(belly);
+
+    const dorsal = new THREE.Mesh(this.herbEarGeom, accentMat);
+    dorsal.position.set(0, 0.22, -0.04);
+    dorsal.rotation.x = -0.35;
+    bodyGroup.add(dorsal);
+
+    const tailFin = new THREE.Mesh(this.herbEarGeom, accentMat);
+    tailFin.position.set(0, 0, -0.58);
+    tailFin.rotation.x = -Math.PI / 2;
+    tailFin.scale.set(0.5, 1.35, 1.35);
+    bodyGroup.add(tailFin);
+
+    const { healthBar, healthFill } = this.createHealthBar();
+    const nameSprite = this.createNameSprite(speciesKind);
+    const sleepSprite = this.createSleepSprite();
+    const birthSprite = this.createBirthSprite();
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
+
+    return {
+      root,
+      bodyGroup,
+      legs: [tailFin, tailFin, tailFin, tailFin],
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
+      bodyMeshes: [body],
+      accentMeshes: [belly, dorsal, tailFin],
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
+  }
+
+  private createBirdRig(
+    speciesKind: SpeciesKind,
+    coatHueShift: number
+  ): CreatureRig {
+    const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
+      speciesKind,
+      coatHueShift
+    );
+    const isEagle = speciesKind === 'golden_eagle';
+    const root = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    root.add(bodyGroup);
+
+    const body = new THREE.Mesh(this.herbBodyGeom, bodyMat);
+    body.scale.set(isEagle ? 0.65 : 0.5, isEagle ? 0.62 : 0.5, 0.78);
+    body.castShadow = true;
+    bodyGroup.add(body);
+
+    const head = new THREE.Mesh(this.carnHeadGeom, isEagle ? accentMat : bodyMat);
+    head.position.set(0, 0.16, 0.44);
+    head.scale.setScalar(isEagle ? 0.68 : 0.56);
+    bodyGroup.add(head);
+
+    const beak = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
+    beak.position.set(0, 0.12, 0.64);
+    beak.rotation.x = Math.PI * 0.55;
+    beak.scale.set(1.25, isEagle ? 1.05 : 0.8, 1.25);
+    bodyGroup.add(beak);
+
+    const tailFan = new THREE.Mesh(this.carnTailGeom, accentMat);
+    tailFan.position.set(0, 0.04, -0.58);
+    tailFan.scale.set(1.4, 0.25, 0.75);
+    bodyGroup.add(tailFan);
+
+    const wingGeom = new THREE.BoxGeometry(isEagle ? 1.15 : 0.8, 0.05, 0.36);
+    this.sharedGeometries.push(wingGeom);
+    const wingL = new THREE.Mesh(wingGeom, accentMat);
+    wingL.position.set(-0.55, 0.08, 0.05);
+    const wingR = new THREE.Mesh(wingGeom, bodyMat);
+    wingR.position.set(0.55, 0.08, 0.05);
+    wingL.castShadow = true;
+    wingR.castShadow = true;
+    bodyGroup.add(wingL, wingR);
+
+    const { healthBar, healthFill } = this.createHealthBar();
+    const nameSprite = this.createNameSprite(speciesKind);
+    const sleepSprite = this.createSleepSprite();
+    const birthSprite = this.createBirthSprite();
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
+
+    return {
+      root,
+      bodyGroup,
+      legs: [wingL, wingR, tailFan, tailFan],
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
+      bodyMeshes: [body, wingR],
+      accentMeshes: [wingL, tailFan],
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
   }
 
   private createHealthBar(): { healthBar: THREE.Group; healthFill: THREE.Mesh } {
@@ -925,7 +1489,16 @@ export class OrganismRenderer {
     const nameSprite = this.createNameSprite(speciesKind);
     const sleepSprite = this.createSleepSprite();
     const birthSprite = this.createBirthSprite();
-    root.add(healthBar, nameSprite, sleepSprite, birthSprite);
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
 
     const bodyMeshes: THREE.Mesh[] = [];
     const accentMeshes: THREE.Mesh[] = [];
@@ -945,6 +1518,9 @@ export class OrganismRenderer {
       nameSprite,
       sleepSprite,
       birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
       bodyMeshes,
       accentMeshes,
       speciesKind,
@@ -1092,7 +1668,16 @@ export class OrganismRenderer {
     const nameSprite = this.createNameSprite(speciesKind);
     const sleepSprite = this.createSleepSprite();
     const birthSprite = this.createBirthSprite();
-    root.add(healthBar, nameSprite, sleepSprite, birthSprite);
+    const { scentSprite, scentRing, sightRing } = this.createScentIndicators();
+    root.add(
+      healthBar,
+      nameSprite,
+      sleepSprite,
+      birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing
+    );
 
     const bodyMeshes: THREE.Mesh[] = [];
     const accentMeshes: THREE.Mesh[] = [];
@@ -1112,6 +1697,9 @@ export class OrganismRenderer {
       nameSprite,
       sleepSprite,
       birthSprite,
+      scentSprite,
+      scentRing,
+      sightRing,
       bodyMeshes,
       accentMeshes,
       speciesKind,
@@ -1122,6 +1710,8 @@ export class OrganismRenderer {
 
   dispose(): void {
     this.clearRigs();
+    this.bloodMesh.geometry.dispose();
+    (this.bloodMesh.material as THREE.Material).dispose();
     this.speciesMaterials.clear();
     this.nameLabelMaterials.clear();
     for (const t of this.nameLabelTextures) t.dispose();

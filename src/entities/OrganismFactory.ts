@@ -4,9 +4,22 @@ import {
   expressPhenotype,
   type Genome,
 } from '../genetics/Genome';
-import type { CreatureEntity } from '../types/organism';
+import type { CreatureEntity, CreatureLocomotion } from '../types/organism';
 import { WATER_LEVEL, type TerrainGenerator } from '../world/TerrainGenerator';
-import { SPECIES_PROFILES } from './SpeciesCatalog';
+import { SPECIES_PROFILES, type SpeciesKind } from './SpeciesCatalog';
+
+export function getLocomotionForSpecies(kind: SpeciesKind): CreatureLocomotion {
+  if (kind === 'swamp_croc') return 'amphibious';
+  if (kind === 'river_trout') return 'fish';
+  if (
+    kind === 'golden_eagle' ||
+    kind === 'rock_pigeon' ||
+    kind === 'coastal_gull'
+  ) {
+    return 'bird';
+  }
+  return 'land';
+}
 
 export interface OffspringOptions {
   genome: Genome;
@@ -55,13 +68,85 @@ export class OrganismFactory {
     );
   }
 
+  createCrocodile(
+    terrain: TerrainGenerator,
+    rng: SeededRandom,
+    atPos: { x: number; z: number },
+    packInfo: { packId: number; territoryX: number; territoryZ: number },
+    offspring?: OffspringOptions
+  ): CreatureEntity {
+    return this.buildCreature(
+      'carnivore',
+      terrain,
+      rng,
+      atPos,
+      packInfo,
+      offspring,
+      'swamp_croc'
+    );
+  }
+
+  createFish(
+    terrain: TerrainGenerator,
+    rng: SeededRandom,
+    atPos: { x: number; z: number },
+    offspring?: OffspringOptions
+  ): CreatureEntity {
+    return this.buildCreature(
+      'herbivore',
+      terrain,
+      rng,
+      atPos,
+      undefined,
+      offspring,
+      'river_trout'
+    );
+  }
+
+  createRodent(
+    terrain: TerrainGenerator,
+    rng: SeededRandom,
+    atPos: { x: number; z: number },
+    offspring?: OffspringOptions
+  ): CreatureEntity {
+    return this.buildCreature(
+      'herbivore',
+      terrain,
+      rng,
+      atPos,
+      undefined,
+      offspring,
+      'steppe_rodent'
+    );
+  }
+
+  createBird(
+    speciesKind: 'golden_eagle' | 'rock_pigeon' | 'coastal_gull',
+    terrain: TerrainGenerator,
+    rng: SeededRandom,
+    atPos?: { x: number; z: number },
+    offspring?: OffspringOptions
+  ): CreatureEntity {
+    const type = speciesKind === 'golden_eagle' ? 'carnivore' : 'herbivore';
+    return this.buildCreature(
+      type,
+      terrain,
+      rng,
+      atPos,
+      undefined,
+      offspring,
+      speciesKind
+    );
+  }
+
   private buildCreature(
     type: 'herbivore' | 'carnivore',
     terrain: TerrainGenerator,
     rng: SeededRandom,
     atPos?: { x: number; z: number },
     packInfo?: { packId: number; territoryX: number; territoryZ: number },
-    offspring?: OffspringOptions
+    offspring?: OffspringOptions,
+    forcedSpeciesKind?: SpeciesKind
   ): CreatureEntity {
     const pos = atPos
       ? { x: atPos.x, y: terrain.getHeightAt(atPos.x, atPos.z), z: atPos.z }
@@ -69,10 +154,26 @@ export class OrganismFactory {
     const homeBiome = terrain.getBiomeAt(pos.x, pos.z, pos.y);
     const heading = rng.range(0, Math.PI * 2);
 
-    const genome =
-      offspring?.genome ?? createFounderGenome(type, homeBiome, rng);
+    const genome: Genome = offspring?.genome
+      ? offspring.genome
+      : (() => {
+          const base = createFounderGenome(type, homeBiome, rng);
+          if (forcedSpeciesKind) {
+            base.speciesKind = forcedSpeciesKind;
+          }
+          return base;
+        })();
+    const locomotion = getLocomotionForSpecies(genome.speciesKind);
     const pheno = expressPhenotype(type, homeBiome, genome);
     const speciesProfile = SPECIES_PROFILES[genome.speciesKind];
+
+    if (locomotion === 'fish') {
+      pos.y = Math.max(pos.y + 0.35, WATER_LEVEL - rng.range(0.5, 1.4));
+    } else if (locomotion === 'amphibious' && pos.y < WATER_LEVEL) {
+      pos.y = WATER_LEVEL - 0.15;
+    } else if (locomotion === 'bird') {
+      pos.y = Math.max(pos.y, WATER_LEVEL) + rng.range(12, 26);
+    }
     const isOffspring = Boolean(offspring);
     const maturityAge = type === 'herbivore' ? 16 : 22;
     const baseLifespan = type === 'herbivore' ? 165 : 215;
@@ -101,6 +202,7 @@ export class OrganismFactory {
     return {
       id,
       type,
+      locomotion,
       x: pos.x,
       y: pos.y,
       z: pos.z,
@@ -150,6 +252,18 @@ export class OrganismFactory {
       courtshipTimer: 0,
       courtshipCooldown: 0,
       attractionProgress: 0,
+      attractedById: null,
+      pregnantTimer: 0,
+      pregnantDuration: 0,
+      pendingMateGenome: null,
+      pendingMateId: null,
+      altVelY: 0,
+      targetAltitude: locomotion === 'bird' ? pos.y : 0,
+      burrowed: false,
+      burrowTimer:
+        genome.speciesKind === 'steppe_rodent' ? rng.range(10, 22) : 0,
+      burrowX: pos.x,
+      burrowZ: pos.z,
       packId: type === 'carnivore' ? (packInfo?.packId ?? 1) : 0,
       territoryX: packInfo?.territoryX ?? pos.x,
       territoryZ: packInfo?.territoryZ ?? pos.z,

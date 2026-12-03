@@ -1,6 +1,6 @@
 import type { BiomeId, WeatherType } from '../types/world';
 
-export type TreeStyle = 'conifer' | 'broadleaf' | 'acacia' | 'cactus';
+export type TreeStyle = 'conifer' | 'broadleaf' | 'willow' | 'acacia' | 'cactus';
 
 export interface BiomeDefinition {
   id: BiomeId;
@@ -247,6 +247,40 @@ export const BIOME_DEFINITIONS: Record<BiomeId, BiomeDefinition> = {
       thunderstorm: 0.14,
     },
   },
+  swamp: {
+    id: 'swamp',
+    name: 'Cypress Swamp',
+    badgeColor: '#52796f',
+    idealTemp: 0.64,
+    idealMoisture: 0.94,
+    treeStyle: 'willow',
+    groundColor: [0.17, 0.26, 0.15],
+    groundLowColor: [0.14, 0.21, 0.12],
+    canopyLowColor: [0.18, 0.34, 0.17],
+    canopyHighColor: [0.26, 0.44, 0.21],
+    trunkColor: [0.27, 0.22, 0.16],
+    rockColor: [0.32, 0.37, 0.33],
+    grassColor: [0.24, 0.43, 0.19],
+    plantLeafColor: [0.22, 0.54, 0.24],
+    herbivoreCoatColor: 0x5c7c58,
+    herbivoreAccentColor: 0xbfd4b2,
+    carnivoreCoatColor: 0x455e36,
+    carnivoreAccentColor: 0x27331e,
+    treeDensity: 1.55,
+    rockDensity: 0.55,
+    grassDensity: 1.48,
+    plantDensity: 1.25,
+    plantRegrowRate: 1.25,
+    baseTempC: 24,
+    diurnalSwingC: 5,
+    weatherWeights: {
+      clear: 0.22,
+      overcast: 0.26,
+      fog: 0.28,
+      rain: 0.18,
+      thunderstorm: 0.06,
+    },
+  },
   savanna: {
     id: 'savanna',
     name: 'Savanna',
@@ -321,6 +355,7 @@ const CLIMATE_BIOMES: BiomeDefinition[] = [
   BIOME_DEFINITIONS.temperate_meadow,
   BIOME_DEFINITIONS.temperate_forest,
   BIOME_DEFINITIONS.rainforest,
+  BIOME_DEFINITIONS.swamp,
   BIOME_DEFINITIONS.savanna,
   BIOME_DEFINITIONS.desert,
 ];

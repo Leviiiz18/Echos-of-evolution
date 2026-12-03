@@ -6,6 +6,7 @@ import { MetabolismSystem } from '../systems/MetabolismSystem';
 import { MovementSystem } from '../systems/MovementSystem';
 import { ReproductionSystem } from '../systems/ReproductionSystem';
 import type {
+  BloodDroplet,
   CarcassEntity,
   CreatureEntity,
   PlantEntity,
@@ -42,7 +43,7 @@ export function generateRandomSeed(): number {
 export const DEFAULT_SIM_CONFIG: SimConfig = {
   seed: 0,
   chunkSize: 64,
-  chunkSegments: 36,
+  chunkSegments: 42,
   viewChunkRadius: 4,
   ecosystemRadius: 210,
   maxHeight: 34,
@@ -50,7 +51,7 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   plantRegrowDelay: 10,
   initialHerbivores: 56,
   initialCarnivores: 10,
-  treesPerChunk: 115,
+  treesPerChunk: 165,
   rocksPerChunk: 14,
   grassPerChunk: 320,
   dayDurationSeconds: 300, // 5-minute full day/night cycle at 1x speed
@@ -85,6 +86,7 @@ export class SimulationEngine {
   herbivores: CreatureEntity[] = [];
   carnivores: CreatureEntity[] = [];
   carcasses: CarcassEntity[] = [];
+  bloodDroplets: BloodDroplet[] = [];
   activePing: PingBeacon | null = null;
 
   private rng!: SeededRandom;
@@ -101,12 +103,14 @@ export class SimulationEngine {
   private treeGrid!: SpatialGrid<TreeObstacle>;
   private sleepSiteGrid!: SpatialGrid<SleepSite>;
   private waterSpotGrid!: SpatialGrid<SpatialItem>;
+  private swimSpotGrid!: SpatialGrid<SpatialItem>;
   private carcassGrid!: SpatialGrid<CarcassEntity>;
   private readonly creatureById = new Map<number, CreatureEntity>();
   private nextCarcassId = 1;
   private recentBirth: BirthNotice | null = null;
   private prevCarryKey = false;
   private prevDenKey = false;
+  private prevMateKey = false;
 
   private readonly checkTallGrass = (x: number, z: number): boolean =>
     this.environment.isInTallGrass(this.terrain, this.config, x, z);
@@ -166,17 +170,45 @@ export class SimulationEngine {
   };
 
   private readonly ensureDenForCreature = (c: CreatureEntity): SleepSite | null => {
+    if (c.locomotion === 'bird') {
+      const nest = this.environment.addSleepSiteAt(
+        c.x,
+        c.z,
+        this.terrain,
+        'nest',
+        20,
+        Math.max(this.terrain.getHeightAt(c.x, c.z) + 4.5, c.y)
+      );
+      if (nest) {
+        this.sleepSiteGrid.insert(nest);
+        return nest;
+      }
+      return null;
+    }
+    if (c.locomotion === 'amphibious') {
+      const bank = this.environment.addSleepSiteAt(
+        c.x,
+        c.z,
+        this.terrain,
+        'mudbank',
+        20
+      );
+      if (bank) {
+        this.sleepSiteGrid.insert(bank);
+        return bank;
+      }
+      return null;
+    }
     const slope = this.terrain.getSlopeAt(c.x, c.z);
     const biome = this.terrain.getBiomeAt(c.x, c.z, c.y);
-    const kind: 'grove' | 'den' | 'cave' =
+    const kind: SleepSite['kind'] =
       slope > 0.2 || (biome === 'alpine' && slope > 0.14)
         ? 'cave'
-        : c.type === 'carnivore' ||
-            biome === 'taiga' ||
-            biome === 'tundra' ||
-            biome === 'desert'
-          ? 'den'
-          : 'grove';
+        : c.type === 'herbivore'
+          ? 'tree_shade'
+          : biome === 'taiga' || biome === 'tundra' || biome === 'desert'
+            ? 'den'
+            : 'den';
     const created = this.environment.addSleepSiteAt(c.x, c.z, this.terrain, kind, 24);
     if (created) {
       this.sleepSiteGrid.insert(created);
@@ -212,9 +244,12 @@ export class SimulationEngine {
     sprint: false,
     dash: false,
     court: false,
+    mate: false,
     makeDen: false,
     eat: false,
     carry: false,
+    ascend: false,
+    descend: false,
   };
   private ecosystemAliveSeconds = 0;
   private ecosystemExtinct = false;
@@ -344,7 +379,7 @@ export class SimulationEngine {
     return this.possessById(chosen.id);
   }
 
-  private possessById(id: number): boolean {
+  possessById(id: number): boolean {
     const target = this.findCreatureById(id);
     if (!target || !target.alive) return false;
 
@@ -368,9 +403,12 @@ export class SimulationEngine {
       sprint: false,
       dash: false,
       court: false,
+      mate: false,
       makeDen: false,
       eat: false,
       carry: false,
+      ascend: false,
+      descend: false,
     };
   }
 
@@ -571,42 +609,62 @@ export class SimulationEngine {
     const possessedEntity = this.getPossessedEntity();
     let nearbyAnimal: NearbyAnimalInfo | null = null;
     if (possessedEntity && possessedEntity.alive) {
-      let bestDistSq = 14 * 14;
+      const isBird = possessedEntity.locomotion === 'bird';
+      let bestScore = isBird ? 72 * 72 : 14 * 14;
       let nearest: CreatureEntity | null = null;
       for (let i = 0; i < this.herbivores.length; i++) {
         const h = this.herbivores[i];
-        if (!h.alive || h.id === possessedEntity.id) continue;
+        if (!h.alive || h.id === possessedEntity.id || h.burrowed) continue;
         const dSq =
           (h.x - possessedEntity.x) ** 2 + (h.z - possessedEntity.z) ** 2;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
+        if (isBird && dSq > 72 * 72) continue;
+        const aerialBonus =
+          isBird &&
+          (h.speciesKind === 'steppe_rodent' || h.locomotion === 'fish')
+            ? 0.28
+            : 1.0;
+        const score = dSq * aerialBonus;
+        if (score < bestScore) {
+          bestScore = score;
           nearest = h;
         }
       }
       for (let i = 0; i < this.carnivores.length; i++) {
         const c = this.carnivores[i];
-        if (!c.alive || c.id === possessedEntity.id) continue;
+        if (!c.alive || c.id === possessedEntity.id || c.burrowed) continue;
         const dSq =
           (c.x - possessedEntity.x) ** 2 + (c.z - possessedEntity.z) ** 2;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
+        if (isBird && dSq > 72 * 72) continue;
+        if (dSq < bestScore) {
+          bestScore = dSq;
           nearest = c;
         }
       }
       if (nearest) {
+        const actualDist = Math.hypot(
+          nearest.x - possessedEntity.x,
+          nearest.z - possessedEntity.z
+        );
+        const canMateWith =
+          nearest.speciesKind === possessedEntity.speciesKind &&
+          nearest.sex !== possessedEntity.sex &&
+          nearest.age >= nearest.maturityAge;
+        const exposed =
+          !nearest.burrowed &&
+          !nearest.camouflaged &&
+          nearest.locomotion !== 'bird';
         nearbyAnimal = {
           id: nearest.id,
           name: nearest.speciesName,
           sex: nearest.sex,
           type: nearest.type,
           generation: nearest.generation,
-          distance: Math.round(Math.sqrt(bestDistSq)),
+          distance: Math.round(actualDist),
           badgeColor: SPECIES_PROFILES[nearest.speciesKind].badgeColor,
-          canMateWith:
-            nearest.speciesKind === possessedEntity.speciesKind &&
-            nearest.sex !== possessedEntity.sex &&
-            nearest.age >= nearest.maturityAge,
+          canMateWith,
+          readyToMate: canMateWith && nearest.attractionProgress >= 100,
           attraction: Math.round(nearest.attractionProgress),
+          exposed,
         };
       }
     }
@@ -686,10 +744,40 @@ export class SimulationEngine {
       }
     }
 
+    const possessedPartner =
+      possessedEntity && possessedEntity.mateId !== null
+        ? this.creatureById.get(possessedEntity.mateId) ?? null
+        : null;
+    const pregnantPct =
+      possessedEntity && possessedEntity.pregnantDuration > 0
+        ? Math.min(
+            100,
+            Math.round(
+              (1 - possessedEntity.pregnantTimer / possessedEntity.pregnantDuration) *
+                100
+            )
+          )
+        : 0;
+    const partnerPregnantPct =
+      possessedPartner &&
+      possessedPartner.alive &&
+      possessedPartner.pregnantDuration > 0
+        ? Math.min(
+            100,
+            Math.round(
+              (1 -
+                possessedPartner.pregnantTimer /
+                  possessedPartner.pregnantDuration) *
+                100
+            )
+          )
+        : 0;
+
     const possessed: PossessedSnapshot | null = possessedEntity
       ? {
           id: possessedEntity.id,
           type: possessedEntity.type,
+          locomotion: possessedEntity.locomotion,
           speciesName: possessedEntity.speciesName,
           sex: possessedEntity.sex,
           badgeColor:
@@ -711,6 +799,9 @@ export class SimulationEngine {
           courtshipLabel:
             SPECIES_PROFILES[possessedEntity.speciesKind].courtshipLabel,
           courtshipActive: possessedEntity.courtshipTimer > 0,
+          pregnantPct,
+          partnerPregnantPct,
+          mateAttracted: Boolean(nearbyAnimal?.readyToMate),
           hunger: possessedEntity.hunger,
           thirst: possessedEntity.thirst,
           state: possessedEntity.state,
@@ -879,8 +970,10 @@ export class SimulationEngine {
     this.treeGrid = new SpatialGrid<TreeObstacle>(10);
     this.sleepSiteGrid = new SpatialGrid<SleepSite>(16);
     this.waterSpotGrid = new SpatialGrid<SpatialItem>(20);
+    this.swimSpotGrid = new SpatialGrid<SpatialItem>(20);
     this.carcassGrid = new SpatialGrid<CarcassEntity>(12);
     this.carcasses = [];
+    this.bloodDroplets = [];
     this.nextCarcassId = 1;
     this.recentBirth = null;
     this.creatureById.clear();
@@ -894,10 +987,67 @@ export class SimulationEngine {
     for (let i = 0; i < this.environment.waterSpots.length; i++) {
       this.waterSpotGrid.insert(this.environment.waterSpots[i]);
     }
+    for (let i = 0; i < this.environment.swimSpots.length; i++) {
+      this.swimSpotGrid.insert(this.environment.swimSpots[i]);
+    }
 
     this.herbivores = [];
     for (let i = 0; i < this.config.initialHerbivores; i++) {
       this.herbivores.push(this.factory.createHerbivore(this.terrain, this.rng));
+    }
+
+    // Spawn River & Lake Fish schools inside submerged channels
+    const swimSpots = this.environment.swimSpots;
+    for (let i = 0; i < 24 && swimSpots.length > 0; i++) {
+      const sp = swimSpots[(i * 7) % swimSpots.length];
+      this.herbivores.push(
+        this.factory.createFish(this.terrain, this.rng, {
+          x: sp.x + this.rng.range(-2, 2),
+          z: sp.z + this.rng.range(-2, 2),
+        })
+      );
+    }
+
+    // Spawn controllable herbivorous Sky Birds (Pigeons in forests, Seagulls near lakes/rivers)
+    for (let i = 0; i < 6; i++) {
+      this.herbivores.push(this.factory.createBird('rock_pigeon', this.terrain, this.rng));
+    }
+    for (let i = 0; i < 6; i++) {
+      const sp =
+        this.environment.waterSpots.length > 0
+          ? this.environment.waterSpots[i % this.environment.waterSpots.length]
+          : undefined;
+      this.herbivores.push(
+        this.factory.createBird(
+          'coastal_gull',
+          this.terrain,
+          this.rng,
+          sp ? { x: sp.x, z: sp.z } : undefined
+        )
+      );
+    }
+
+    // Spawn warm-region burrowing Steppe Rodents along sunny roads & savanna/desert plains
+    const roadSpots = this.environment.roadSpots;
+    for (let i = 0; i < 18; i++) {
+      if (roadSpots.length > 0) {
+        const rs = roadSpots[(i * 3) % roadSpots.length];
+        this.herbivores.push(
+          this.factory.createRodent(this.terrain, this.rng, {
+            x: rs.x + this.rng.range(-4.5, 4.5),
+            z: rs.z + this.rng.range(-4.5, 4.5),
+          })
+        );
+      } else {
+        const ang = (i / 18) * Math.PI * 2;
+        const rad = this.config.ecosystemRadius * 0.65;
+        this.herbivores.push(
+          this.factory.createRodent(this.terrain, this.rng, {
+            x: Math.cos(ang) * rad,
+            z: Math.sin(ang) * rad,
+          })
+        );
+      }
     }
 
     this.carnivores = [];
@@ -925,6 +1075,32 @@ export class SimulationEngine {
       );
     }
 
+    // Spawn Swamp & River Crocodiles along shorelines / waterbeds
+    const crocSpots =
+      this.environment.waterSpots.length > 0
+        ? this.environment.waterSpots
+        : swimSpots;
+    for (let i = 0; i < 7 && crocSpots.length > 0; i++) {
+      const cs = crocSpots[(i * 5) % crocSpots.length];
+      this.carnivores.push(
+        this.factory.createCrocodile(
+          this.terrain,
+          this.rng,
+          { x: cs.x, z: cs.z },
+          {
+            packId: this.nextPackId++,
+            territoryX: cs.x,
+            territoryZ: cs.z,
+          }
+        )
+      );
+    }
+
+    // Spawn controllable Golden Eagles soaring over mountains, forests & lakes
+    for (let i = 0; i < 6; i++) {
+      this.carnivores.push(this.factory.createBird('golden_eagle', this.terrain, this.rng));
+    }
+
     this.accumulator = 0;
     this.elapsedTime = 0;
     this.tickCount = 0;
@@ -942,12 +1118,16 @@ export class SimulationEngine {
       sprint: false,
       dash: false,
       court: false,
+      mate: false,
       makeDen: false,
       eat: false,
       carry: false,
+      ascend: false,
+      descend: false,
     };
     this.prevCarryKey = false;
     this.prevDenKey = false;
+    this.prevMateKey = false;
     this.ecosystemAliveSeconds = 0;
     this.ecosystemExtinct = false;
     this.totalBirths = 0;
@@ -1058,8 +1238,33 @@ export class SimulationEngine {
 
     const carryTriggered = this.playerInput.carry && !this.prevCarryKey;
     const denTriggered = this.playerInput.makeDen && !this.prevDenKey;
+    const mateTriggered = this.playerInput.mate && !this.prevMateKey;
     this.prevCarryKey = this.playerInput.carry;
     this.prevDenKey = this.playerInput.makeDen;
+    this.prevMateKey = this.playerInput.mate;
+
+    // Advance combat blood splatter droplets
+    for (let i = this.bloodDroplets.length - 1; i >= 0; i--) {
+      const b = this.bloodDroplets[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.bloodDroplets.splice(i, 1);
+        continue;
+      }
+      const floor = this.terrain.getHeightAt(b.x, b.z) + 0.04;
+      if (b.y > floor || b.vy > 0) {
+        b.vy -= 14 * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.z += b.vz * dt;
+        if (b.y <= floor) {
+          b.y = floor;
+          b.vx = 0;
+          b.vy = 0;
+          b.vz = 0;
+        }
+      }
+    }
 
     if (this.recentBirth) {
       this.recentBirth.timeRemaining -= dt;
@@ -1074,6 +1279,7 @@ export class SimulationEngine {
       preyCaught: 0,
       playerScored: 0,
       kills: [] as { prey: CreatureEntity; killer: CreatureEntity }[],
+      bloodHits: [] as { x: number; y: number; z: number }[],
     };
     const weatherSpeedMult = this.weather.getCreatureSpeedMultiplier();
     const activeWeatherNow = this.weather.getActiveWeather();
@@ -1099,6 +1305,7 @@ export class SimulationEngine {
       elapsedTime: this.elapsedTime,
       sleepSiteGrid: this.sleepSiteGrid,
       waterSpotGrid: this.waterSpotGrid,
+      swimSpotGrid: this.swimSpotGrid,
       isInTallGrass: this.checkTallGrass,
       onNeedDen: this.ensureDenForCreature,
       carcassGrid: this.carcassGrid,
@@ -1137,14 +1344,19 @@ export class SimulationEngine {
           this.interactionSystem.drinkWaterStep(h, dt);
         }
         if (denTriggered && h.energy >= 6 && h.injuredTimer <= 0) {
-          const dugKind =
-            this.terrain.getSlopeAt(h.x, h.z) > 0.2 ? 'cave' : 'den';
+          const dugKind: SleepSite['kind'] =
+            h.locomotion === 'bird'
+              ? 'nest'
+              : this.terrain.getSlopeAt(h.x, h.z) > 0.2
+                ? 'cave'
+                : 'tree_shade';
           const dug = this.environment.addSleepSiteAt(
             h.x,
             h.z,
             this.terrain,
             dugKind,
-            16
+            16,
+            h.locomotion === 'bird' ? h.y : undefined
           );
           if (dug) {
             this.sleepSiteGrid.insert(dug);
@@ -1152,23 +1364,19 @@ export class SimulationEngine {
             h.state = 'sleep';
             h.sleepSiteId = dug.id;
             h.sleepTimer = Math.max(h.sleepTimer, 0.1);
-            h.brainDecision = 'Dug Den';
+            h.brainDecision = h.locomotion === 'bird' ? 'Built Nest' : 'Rest Shelter';
           }
         }
         const courtRes = this.reproductionSystem.stepPlayerCourtship(
           h,
           this.playerInput.court,
+          mateTriggered,
           this.herbivoreGrid,
-          this.herbivores,
-          this.terrain,
-          this.factory,
           this.rng,
           dt
         );
         if (courtRes.mated) {
-          playerBirths += 1;
-          this.playerScore += 40;
-          if (courtRes.child) this.recordBirth(courtRes.child, true);
+          this.playerScore += 25;
         }
         if (h.courtshipTimer > 0) {
           h.brainDecision = SPECIES_PROFILES[h.speciesKind].courtshipLabel;
@@ -1254,14 +1462,21 @@ export class SimulationEngine {
           this.interactionSystem.drinkWaterStep(c, dt);
         }
         if (denTriggered && c.energy >= 6 && c.injuredTimer <= 0) {
-          const dugKind =
-            this.terrain.getSlopeAt(c.x, c.z) > 0.2 ? 'cave' : 'den';
+          const dugKind: SleepSite['kind'] =
+            c.locomotion === 'bird'
+              ? 'nest'
+              : c.locomotion === 'amphibious'
+                ? 'mudbank'
+                : this.terrain.getSlopeAt(c.x, c.z) > 0.2
+                  ? 'cave'
+                  : 'den';
           const dug = this.environment.addSleepSiteAt(
             c.x,
             c.z,
             this.terrain,
             dugKind,
-            16
+            16,
+            c.locomotion === 'bird' ? c.y : undefined
           );
           if (dug) {
             this.sleepSiteGrid.insert(dug);
@@ -1269,23 +1484,19 @@ export class SimulationEngine {
             c.state = 'sleep';
             c.sleepSiteId = dug.id;
             c.sleepTimer = Math.max(c.sleepTimer, 0.1);
-            c.brainDecision = 'Dug Den';
+            c.brainDecision = c.locomotion === 'bird' ? 'Built Nest' : 'Dug Den';
           }
         }
         const courtRes = this.reproductionSystem.stepPlayerCourtship(
           c,
           this.playerInput.court,
+          mateTriggered,
           this.carnivoreGrid,
-          this.carnivores,
-          this.terrain,
-          this.factory,
           this.rng,
           dt
         );
         if (courtRes.mated) {
-          playerBirths += 1;
-          this.playerScore += 40;
-          if (courtRes.child) this.recordBirth(courtRes.child, true);
+          this.playerScore += 25;
         }
         const inTall = this.checkTallGrass(c.x, c.z);
         c.camouflaged =
@@ -1347,6 +1558,28 @@ export class SimulationEngine {
       }
     }
 
+    // Emit combat blood splatter particles on bites
+    if (this.bloodDroplets.length < 180) {
+      for (let i = 0; i < counters.bloodHits.length; i++) {
+        const hit = counters.bloodHits[i];
+        for (let p = 0; p < 7; p++) {
+          const ang = this.rng.range(0, Math.PI * 2);
+          const spd = this.rng.range(1.2, 4.4);
+          this.bloodDroplets.push({
+            x: hit.x,
+            y: hit.y,
+            z: hit.z,
+            vx: Math.cos(ang) * spd,
+            vy: this.rng.range(2.2, 5.4),
+            vz: Math.sin(ang) * spd,
+            life: 7.5,
+            maxLife: 7.5,
+            scale: this.rng.range(0.08, 0.16),
+          });
+        }
+      }
+    }
+
     // Spawn physical fallen carcasses for all hunting kills
     for (let i = 0; i < counters.kills.length; i++) {
       const { prey } = counters.kills[i];
@@ -1392,7 +1625,7 @@ export class SimulationEngine {
     this.starvedCount += herbMetab.starved;
     this.starvedCount += carnMetab.starved;
 
-    // 3b. Biological Reproduction (crossover + bounded mutation)
+    // 3b. Biological Reproduction & Pregnancy Delivery
     const herbRepro = this.reproductionSystem.stepSpeciesReproduction(
       'herbivore',
       this.herbivores,
@@ -1409,8 +1642,57 @@ export class SimulationEngine {
       this.factory,
       this.rng
     );
-    this.totalBirths += herbRepro.births + carnRepro.births + playerBirths;
-    this.totalMutations += herbRepro.mutations + carnRepro.mutations;
+    const herbDeliveries = this.reproductionSystem.stepPregnancies(
+      'herbivore',
+      this.herbivores,
+      this.creatureById,
+      this.terrain,
+      this.factory,
+      this.rng,
+      dt
+    );
+    const carnDeliveries = this.reproductionSystem.stepPregnancies(
+      'carnivore',
+      this.carnivores,
+      this.creatureById,
+      this.terrain,
+      this.factory,
+      this.rng,
+      dt
+    );
+    const deliveredCount = herbDeliveries.length + carnDeliveries.length;
+    playerBirths +=
+      herbDeliveries.filter(
+        (d) =>
+          this.possessedId !== null &&
+          (d.child.parentIds?.includes(this.possessedId) ?? false)
+      ).length +
+      carnDeliveries.filter(
+        (d) =>
+          this.possessedId !== null &&
+          (d.child.parentIds?.includes(this.possessedId) ?? false)
+      ).length;
+    this.totalBirths +=
+      herbRepro.births + carnRepro.births + deliveredCount;
+    this.totalMutations +=
+      herbRepro.mutations +
+      carnRepro.mutations +
+      herbDeliveries.reduce((s, d) => s + d.mutationsApplied, 0) +
+      carnDeliveries.reduce((s, d) => s + d.mutationsApplied, 0);
+    for (const d of herbDeliveries) {
+      const isPlayerChild =
+        this.possessedId !== null &&
+        (d.child.parentIds?.includes(this.possessedId) ?? false);
+      if (isPlayerChild) this.playerScore += 40;
+      this.recordBirth(d.child, isPlayerChild);
+    }
+    for (const d of carnDeliveries) {
+      const isPlayerChild =
+        this.possessedId !== null &&
+        (d.child.parentIds?.includes(this.possessedId) ?? false);
+      if (isPlayerChild) this.playerScore += 40;
+      this.recordBirth(d.child, isPlayerChild);
+    }
     for (const child of herbRepro.children) {
       const isPlayerChild =
         this.possessedId !== null &&

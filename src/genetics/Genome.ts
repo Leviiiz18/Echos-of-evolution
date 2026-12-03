@@ -63,7 +63,7 @@ function pickInitialEscapeStyle(biome: BiomeId, rng: SeededRandom): EscapeStyle 
     if (r < 0.88) return 'zigzag_sprint';
     return 'evasive_veer';
   }
-  if (biome === 'temperate_forest' || biome === 'rainforest') {
+  if (biome === 'temperate_forest' || biome === 'rainforest' || biome === 'swamp') {
     if (r < 0.36) return 'evasive_veer';
     if (r < 0.68) return 'swift_dash';
     if (r < 0.88) return 'zigzag_sprint';

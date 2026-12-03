@@ -283,14 +283,18 @@ export class SceneManager {
     );
     this.vegetationRenderer.updateWind(weatherDt, weatherMods);
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
-    this.vegetationRenderer.syncSleepSites(this.engine.environment.sleepSites);
+    this.vegetationRenderer.syncSleepSites(
+      this.engine.environment.sleepSites,
+      this.engine.terrain
+    );
     this.organismRenderer.sync(
       this.engine.herbivores,
       this.engine.carnivores,
       this.camera.quaternion,
       possessed,
       this.engine.getHoveredCreatureId(),
-      this.engine.carcasses
+      this.engine.carcasses,
+      this.engine.bloodDroplets
     );
 
     const ping = this.engine.activePing;
@@ -369,9 +373,14 @@ export class SceneManager {
       this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
     const dash = this.keysPressed.has('Space');
     const court = this.keysPressed.has('KeyE');
-    const makeDen = this.keysPressed.has('KeyB');
+    const mate = this.keysPressed.has('KeyM');
+    const makeDen =
+      this.keysPressed.has('KeyB') || this.keysPressed.has('KeyN');
     const eat = this.keysPressed.has('KeyF');
     const carry = this.keysPressed.has('KeyG');
+    const ascend =
+      this.keysPressed.has('Space') || this.keysPressed.has('KeyR');
+    const descend = this.keysPressed.has('KeyC');
 
     this.engine.setPlayerInput({
       forward,
@@ -379,9 +388,12 @@ export class SceneManager {
       sprint,
       dash,
       court,
+      mate,
       makeDen,
       eat,
       carry,
+      ascend,
+      descend,
     });
   }
 
@@ -391,9 +403,13 @@ export class SceneManager {
     if (
       (e.code === 'Space' ||
         e.code === 'KeyE' ||
+        e.code === 'KeyM' ||
         e.code === 'KeyB' ||
+        e.code === 'KeyN' ||
         e.code === 'KeyF' ||
-        e.code === 'KeyG') &&
+        e.code === 'KeyG' ||
+        e.code === 'KeyR' ||
+        e.code === 'KeyC') &&
       this.engine.getPossessedEntity()
     ) {
       e.preventDefault();
@@ -464,7 +480,19 @@ export class SceneManager {
     this.raycaster.setFromCamera(this.ndc, this.camera);
 
     const tool = this.engine.getActiveTool();
-    if (tool !== 'observe') {
+    if (tool === 'observe') {
+      const hits = this.raycaster.intersectObjects(
+        this.organismRenderer.group.children,
+        true
+      );
+      const hitId =
+        hits.length > 0 && typeof hits[0].object.userData.creatureId === 'number'
+          ? (hits[0].object.userData.creatureId as number)
+          : null;
+      if (hitId !== null && this.engine.possessById(hitId)) {
+        this.onStatsUpdate?.();
+      }
+    } else {
       const hits = this.raycaster.intersectObjects(
         this.terrainMesh.group.children,
         false

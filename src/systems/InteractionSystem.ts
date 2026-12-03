@@ -19,6 +19,7 @@ export interface InteractionCounters {
   preyCaught: number;
   playerScored: number;
   kills?: { prey: CreatureEntity; killer: CreatureEntity }[];
+  bloodHits?: { x: number; y: number; z: number }[];
 }
 
 export interface SteeringIntent {
@@ -32,6 +33,7 @@ export interface NeuralEnvCue {
   elapsedTime?: number;
   sleepSiteGrid?: SpatialGrid<SleepSite> | null;
   waterSpotGrid?: SpatialGrid<SpatialItem> | null;
+  swimSpotGrid?: SpatialGrid<SpatialItem> | null;
   isInTallGrass?: ((x: number, z: number) => boolean) | null;
   onNeedDen?: ((creature: CreatureEntity) => SleepSite | null) | null;
   carcassGrid?: SpatialGrid<CarcassEntity> | null;
@@ -85,6 +87,32 @@ export class InteractionSystem {
       herbivore.injuredTimer = Math.max(0, herbivore.injuredTimer - dt);
     }
 
+    if (herbivore.locomotion === 'fish') {
+      return this.evaluateFish(herbivore, carnivoreGrid, rng, dt, envCue);
+    }
+    if (herbivore.locomotion === 'bird') {
+      return this.evaluateBird(
+        herbivore,
+        plantGrid,
+        herbivoreGrid,
+        carnivoreGrid,
+        rng,
+        dt,
+        counters,
+        envCue
+      );
+    }
+    if (herbivore.speciesKind === 'steppe_rodent') {
+      return this.evaluateSteppeRodent(
+        herbivore,
+        plantGrid,
+        carnivoreGrid,
+        rng,
+        dt,
+        counters
+      );
+    }
+
     // 1. Sensory queries for neural brain (camouflaged hunters in tall grass are harder to spot)
     const camoDetectRadius = herbivore.visionRange * 0.42;
     const camoDetectSq = camoDetectRadius * camoDetectRadius;
@@ -93,7 +121,7 @@ export class InteractionSystem {
       herbivore.z,
       herbivore.visionRange,
       (c) => {
-        if (!c.alive) return false;
+        if (!c.alive || c.locomotion === 'bird') return false;
         if (!c.camouflaged) return true;
         const dx = c.x - herbivore.x;
         const dz = c.z - herbivore.z;
@@ -406,11 +434,16 @@ export class InteractionSystem {
         nightFactor < 0.35;
 
       if (!doneSleeping) {
-        let nearestSite = envCue.sleepSiteGrid.findNearest(
-          herbivore.x,
-          herbivore.z,
-          76
-        )?.item ?? null;
+        let nearestSite =
+          envCue.sleepSiteGrid.findNearest(
+            herbivore.x,
+            herbivore.z,
+            82,
+            (s) =>
+              s.kind === 'tree_shade' ||
+              s.kind === 'grove' ||
+              s.kind === 'cave'
+          )?.item ?? null;
         if (!nearestSite && envCue.onNeedDen) {
           nearestSite = envCue.onNeedDen(herbivore);
         }
@@ -578,6 +611,19 @@ export class InteractionSystem {
       carnivore.biteCooldown = Math.max(0, carnivore.biteCooldown - dt);
     }
 
+    if (carnivore.locomotion === 'bird') {
+      return this.evaluateBird(
+        carnivore,
+        null as unknown as SpatialGrid<PlantEntity>,
+        herbivoreGrid,
+        carnivoreGrid,
+        rng,
+        dt,
+        counters,
+        envCue
+      );
+    }
+
     const inTallGrass =
       envCue.isInTallGrass?.(carnivore.x, carnivore.z) ?? false;
     carnivore.camouflaged =
@@ -586,9 +632,11 @@ export class InteractionSystem {
       carnivore.recoveryTimer <= 0 &&
       carnivore.state !== 'sleep';
 
-    // Gather nearby carnivores (split into own packmates vs rival packs)
+    const isCroc = carnivore.locomotion === 'amphibious';
     const isSolitaryHabitat =
-      carnivore.homeBiome === 'rainforest' || carnivore.homeBiome === 'desert';
+      isCroc ||
+      carnivore.homeBiome === 'rainforest' ||
+      carnivore.homeBiome === 'desert';
     const packRadius = isSolitaryHabitat ? 22 : 44;
     carnivoreGrid.queryRadius(
       carnivore.x,
@@ -631,7 +679,15 @@ export class InteractionSystem {
       carnivore.x,
       carnivore.z,
       carnivore.visionRange,
-      (h) => h.alive
+      (h) => {
+        if (!h.alive || h.locomotion === 'bird' || h.burrowed) return false;
+        if (!isCroc && h.locomotion === 'fish') return false;
+        if (isCroc && h.locomotion === 'land') {
+          // Crocodiles ambush land prey near water edges
+          return (h.x - carnivore.x) ** 2 + (h.z - carnivore.z) ** 2 <= 22 * 22;
+        }
+        return true;
+      }
     );
     const carnHungerNorm = clamp(carnivore.hunger / 100, 0, 1);
     const carnEnergyNorm = clamp(carnivore.energy / carnivore.maxEnergy, 0, 1);
@@ -682,11 +738,16 @@ export class InteractionSystem {
               nightFactor < 0.35))));
 
     if (needsSleep && (!directPrey || directPrey.distanceSq > 16 * 16 || isSatiated) && envCue.sleepSiteGrid) {
-      let nearestSite = envCue.sleepSiteGrid.findNearest(
-        carnivore.x,
-        carnivore.z,
-        72
-      )?.item ?? null;
+      let nearestSite =
+        envCue.sleepSiteGrid.findNearest(
+          carnivore.x,
+          carnivore.z,
+          82,
+          (s) =>
+            isCroc
+              ? s.kind === 'mudbank' || s.kind === 'grove'
+              : s.kind === 'cave' || s.kind === 'den' || s.kind === 'tree_shade'
+        )?.item ?? null;
       if (!nearestSite && envCue.onNeedDen) {
         nearestSite = envCue.onNeedDen(carnivore);
       }
@@ -701,7 +762,7 @@ export class InteractionSystem {
           carnivore.sleepSiteId = nearestSite.id;
           carnivore.camouflaged = false;
           carnivore.targetId = nearestSite.id;
-          carnivore.brainDecision = 'Sleeping';
+          carnivore.brainDecision = isCroc ? 'Mudbank Bask (1 Eye)' : 'Sleeping';
           return {
             desiredHeading: carnivore.heading,
             targetSpeed: 0,
@@ -712,7 +773,7 @@ export class InteractionSystem {
         carnivore.sleepTimer = 0;
         carnivore.sleepSiteId = null;
         carnivore.targetId = nearestSite.id;
-        carnivore.brainDecision = 'Seek Den';
+        carnivore.brainDecision = isCroc ? 'Seek Mudbank' : 'Seek Cave/Den';
         return {
           desiredHeading: Math.atan2(dx, dz),
           targetSpeed: carnivore.maxSpeed * 0.64,
@@ -1125,13 +1186,20 @@ export class InteractionSystem {
         player.x,
         player.z,
         reach,
-        (h) => h.alive && h.id !== player.id
+        (h) =>
+          h.alive &&
+          h.id !== player.id &&
+          !h.burrowed &&
+          (player.locomotion !== 'bird' || Math.abs(player.y - h.y) <= 3.6)
       );
       const carnHit = carnivoreGrid.findNearest(
         player.x,
         player.z,
         reach,
-        (c) => c.alive && c.id !== player.id
+        (c) =>
+          c.alive &&
+          c.id !== player.id &&
+          (player.locomotion !== 'bird' || Math.abs(player.y - c.y) <= 3.6)
       );
       const preyHit =
         herbHit && carnHit
@@ -1193,6 +1261,9 @@ export class InteractionSystem {
   ): boolean {
     const damage = carnivore.dashTimer > 0 ? 52 : 42;
     prey.health = Math.max(0, prey.health - damage);
+    if (counters.bloodHits) {
+      counters.bloodHits.push({ x: prey.x, y: prey.y + 0.45, z: prey.z });
+    }
 
     if (prey.health <= 0) {
       prey.alive = false;
@@ -1282,6 +1353,314 @@ export class InteractionSystem {
     return {
       desiredHeading: Math.atan2(dx, dz),
       targetSpeed: creature.maxSpeed * 0.72,
+    };
+  }
+
+  private evaluateFish(
+    fish: CreatureEntity,
+    carnivoreGrid: SpatialGrid<CreatureEntity>,
+    rng: SeededRandom,
+    dt: number,
+    envCue: NeuralEnvCue
+  ): SteeringIntent {
+    // Aquatic fish filter organic nutrients from rivers/swamps naturally
+    fish.thirst = 0;
+    fish.hunger = Math.max(0, fish.hunger - 0.9 * dt);
+    fish.energy = Math.min(fish.maxEnergy, fish.energy + 1.4 * dt);
+
+    const threat = carnivoreGrid.findNearest(
+      fish.x,
+      fish.z,
+      18,
+      (c) =>
+        c.alive &&
+        (c.locomotion === 'amphibious' ||
+          (c.locomotion === 'bird' && c.y < 14))
+    );
+    if (threat) {
+      fish.state = 'flee';
+      fish.brainDecision = 'Dart Away';
+      return {
+        desiredHeading: Math.atan2(
+          fish.x - threat.item.x,
+          fish.z - threat.item.z
+        ),
+        targetSpeed: fish.maxSpeed * 1.35,
+      };
+    }
+
+    // Gently gravitate toward deep submerged swim channels
+    if (envCue.swimSpotGrid) {
+      const swimSpot = envCue.swimSpotGrid.findNearest(fish.x, fish.z, 70);
+      if (swimSpot && swimSpot.distanceSq > 16 * 16) {
+        const toward = Math.atan2(
+          swimSpot.item.x - fish.x,
+          swimSpot.item.z - fish.z
+        );
+        const bx = Math.sin(fish.wanderAngle) * 0.6 + Math.sin(toward) * 0.4;
+        const bz = Math.cos(fish.wanderAngle) * 0.6 + Math.cos(toward) * 0.4;
+        fish.wanderAngle = Math.atan2(bx, bz);
+      }
+    }
+
+    fish.state = 'wander';
+    fish.brainDecision = 'Swim';
+    fish.wanderAngle += rng.range(-1.4, 1.4) * dt;
+    return {
+      desiredHeading: fish.wanderAngle,
+      targetSpeed: fish.maxSpeed * 0.75,
+    };
+  }
+
+  private evaluateBird(
+    bird: CreatureEntity,
+    plantGrid: SpatialGrid<PlantEntity> | null,
+    herbivoreGrid: SpatialGrid<CreatureEntity>,
+    carnivoreGrid: SpatialGrid<CreatureEntity>,
+    rng: SeededRandom,
+    dt: number,
+    counters: InteractionCounters,
+    envCue: NeuralEnvCue
+  ): SteeringIntent {
+    bird.thirst = Math.max(0, bird.thirst - 0.5 * dt);
+    const nightFactor = envCue.nightFactor ?? 0;
+    const energyNorm = bird.energy / Math.max(1, bird.maxEnergy);
+    const needsPerch =
+      energyNorm < 0.36 ||
+      nightFactor > 0.52 ||
+      (bird.state === 'sleep' && energyNorm < 0.88);
+
+    // 1. Land & take a break / perch & sleep IRL-style (unihemispheric perched sleep)
+    if (needsPerch && envCue.sleepSiteGrid) {
+      let perchSite =
+        envCue.sleepSiteGrid.findNearest(
+          bird.x,
+          bird.z,
+          110,
+          (s) => s.kind === 'nest' || s.kind === 'tree_shade'
+        )?.item ?? null;
+      if (!perchSite && envCue.onNeedDen) {
+        perchSite = envCue.onNeedDen(bird);
+      }
+      if (perchSite) {
+        const dx = perchSite.x - bird.x;
+        const dz = perchSite.z - bird.z;
+        const distSq = dx * dx + dz * dz;
+        bird.targetAltitude = perchSite.y + 0.25;
+        if (distSq <= 4.0 * 4.0) {
+          bird.state = 'sleep';
+          bird.sleepTimer += dt;
+          bird.sleepSiteId = perchSite.id;
+          bird.brainDecision = 'Perching Break (1 Eye)';
+          return { desiredHeading: bird.heading, targetSpeed: 0 };
+        }
+        bird.state = 'perch';
+        bird.brainDecision = 'Descend to Nest';
+        return {
+          desiredHeading: Math.atan2(dx, dz),
+          targetSpeed: bird.maxSpeed * 0.78,
+        };
+      }
+    }
+    bird.sleepTimer = 0;
+    bird.sleepSiteId = null;
+
+    // 2. Hunting Dive / Stoop for Golden Eagles & Gulls (spots emerged rodents & fish clearly from high altitude)
+    const isRaptor = bird.speciesKind === 'golden_eagle';
+    const isGull = bird.speciesKind === 'coastal_gull';
+    if ((isRaptor || isGull) && bird.hunger > 22 && bird.biteCooldown <= 0) {
+      const scanRange = isRaptor ? bird.visionRange * 1.55 : bird.visionRange * 1.25;
+      const preyHit = herbivoreGrid.findNearest(
+        bird.x,
+        bird.z,
+        scanRange,
+        (h) =>
+          h.alive &&
+          h.locomotion !== 'bird' &&
+          !h.burrowed &&
+          (isGull
+            ? h.locomotion === 'fish' || h.speciesKind === 'steppe_rodent'
+            : h.speciesKind === 'steppe_rodent' ||
+              h.locomotion === 'fish' ||
+              h.growthScale <= 1.05)
+      );
+      if (preyHit) {
+        const p = preyHit.item;
+        const dSq = preyHit.distanceSq;
+        const dist3Sq = dSq + (bird.y - p.y) ** 2;
+        if (dist3Sq <= 3.6 * 3.6) {
+          this.bitePrey(bird, p, counters);
+          bird.targetAltitude = p.y + 24;
+          bird.state = 'wander';
+          bird.brainDecision = 'Ascend with Prey';
+          return { desiredHeading: bird.heading, targetSpeed: bird.maxSpeed * 1.1 };
+        }
+        bird.state = 'dive';
+        bird.targetAltitude = p.y + 0.5;
+        bird.brainDecision = 'Stoop Dive';
+        return {
+          desiredHeading: Math.atan2(p.x - bird.x, p.z - bird.z),
+          targetSpeed: bird.maxSpeed * 1.38,
+        };
+      }
+    }
+
+    // 3. Pigeons descend to peck seeds/berries on the ground
+    if (bird.speciesKind === 'rock_pigeon' && bird.hunger > 28 && plantGrid) {
+      const threat = carnivoreGrid.findNearest(bird.x, bird.z, 18, (c) => c.alive);
+      if (!threat) {
+        const plantHit = plantGrid.findNearest(
+          bird.x,
+          bird.z,
+          bird.visionRange,
+          (p) => p.available
+        );
+        if (plantHit) {
+          const pl = plantHit.item;
+          bird.targetAltitude = pl.y + 0.25;
+          if (plantHit.distanceSq <= 2.6 * 2.6) {
+            this.grazePlantStep(bird, pl, dt, counters);
+            bird.brainDecision = 'Forage Seeds';
+            return { desiredHeading: bird.heading, targetSpeed: 0 };
+          }
+          bird.state = 'dive';
+          bird.brainDecision = 'Glide to Food';
+          return {
+            desiredHeading: Math.atan2(pl.x - bird.x, pl.z - bird.z),
+            targetSpeed: bird.maxSpeed * 0.85,
+          };
+        }
+      }
+    }
+
+    // 4. Thermal Soaring Ascent & Gentle Circling
+    const thermalWave = Math.sin((envCue.elapsedTime ?? 0) * 0.22 + bird.id * 0.9);
+    bird.targetAltitude =
+      Math.max(bird.y, 12) * 0.25 +
+      (isRaptor ? 30 : isGull ? 18 : 16) +
+      thermalWave * 7.5;
+    bird.state = 'wander';
+    bird.brainDecision = thermalWave > 0.2 ? 'Thermal Ascent' : 'Glide & Soar';
+    bird.wanderAngle += rng.range(-0.65, 0.65) * dt;
+    return {
+      desiredHeading: bird.wanderAngle,
+      targetSpeed: bird.maxSpeed * 0.88,
+    };
+  }
+
+  /**
+   * Warm-region burrowing rodents cycle between safe underground burrows (hidden)
+   * and emerged foraging runs above ground & on sunny roads (clearly exposed to eagles).
+   */
+  private evaluateSteppeRodent(
+    rodent: CreatureEntity,
+    plantGrid: SpatialGrid<PlantEntity> | null,
+    carnivoreGrid: SpatialGrid<CreatureEntity>,
+    rng: SeededRandom,
+    dt: number,
+    counters: InteractionCounters
+  ): SteeringIntent {
+    rodent.thirst = Math.max(0, rodent.thirst - 0.35 * dt);
+    rodent.burrowTimer = Math.max(0, rodent.burrowTimer - dt);
+
+    const predatorThreat = carnivoreGrid.findNearest(
+      rodent.x,
+      rodent.z,
+      15,
+      (c) => c.alive
+    );
+
+    if (rodent.burrowed) {
+      rodent.camouflaged = true;
+      rodent.state = 'sleep';
+      rodent.energy = Math.min(rodent.maxEnergy, rodent.energy + 3.2 * dt);
+      rodent.brainDecision = 'In Burrow (Hidden)';
+      if (rodent.burrowTimer <= 0 && !predatorThreat) {
+        rodent.burrowed = false;
+        rodent.camouflaged = false;
+        rodent.burrowTimer = rng.range(15, 24);
+      }
+      return { desiredHeading: rodent.heading, targetSpeed: 0 };
+    }
+
+    // Emerged OUT of the ground! Clearly visible above ground & along warm trails
+    rodent.camouflaged = false;
+    if (predatorThreat) {
+      const dx = rodent.burrowX - rodent.x;
+      const dz = rodent.burrowZ - rodent.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= 2.4 * 2.4) {
+        rodent.burrowed = true;
+        rodent.camouflaged = true;
+        rodent.burrowTimer = rng.range(5, 8.5);
+        rodent.state = 'sleep';
+        rodent.brainDecision = 'Duck in Burrow';
+        return { desiredHeading: rodent.heading, targetSpeed: 0 };
+      }
+      rodent.state = 'flee';
+      rodent.brainDecision = 'Bolt to Burrow';
+      return {
+        desiredHeading: Math.atan2(dx, dz),
+        targetSpeed: rodent.maxSpeed * 1.25,
+      };
+    }
+
+    if (rodent.burrowTimer <= 0) {
+      const dx = rodent.burrowX - rodent.x;
+      const dz = rodent.burrowZ - rodent.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= 2.2 * 2.2) {
+        rodent.burrowed = true;
+        rodent.camouflaged = true;
+        rodent.burrowTimer = rng.range(5, 9);
+        rodent.state = 'sleep';
+        rodent.brainDecision = 'In Burrow (Hidden)';
+        return { desiredHeading: rodent.heading, targetSpeed: 0 };
+      }
+      rodent.state = 'wander';
+      rodent.brainDecision = 'Return to Burrow';
+      return {
+        desiredHeading: Math.atan2(dx, dz),
+        targetSpeed: rodent.maxSpeed * 0.85,
+      };
+    }
+
+    if (plantGrid && rodent.hunger > 12) {
+      const plantHit = plantGrid.findNearest(
+        rodent.x,
+        rodent.z,
+        rodent.visionRange,
+        (p) => p.available
+      );
+      if (plantHit) {
+        const pl = plantHit.item;
+        if (plantHit.distanceSq <= rodent.catchRadius ** 2) {
+          this.grazePlantStep(rodent, pl, dt, counters);
+          rodent.brainDecision = 'OUT! (Foraging)';
+          return { desiredHeading: rodent.heading, targetSpeed: 0 };
+        }
+        rodent.state = 'seekFood';
+        rodent.brainDecision = 'OUT! (Exposed)';
+        return {
+          desiredHeading: Math.atan2(pl.x - rodent.x, pl.z - rodent.z),
+          targetSpeed: rodent.maxSpeed * 0.82,
+        };
+      }
+    }
+
+    rodent.state = 'wander';
+    rodent.brainDecision = 'OUT! (Warm Trail)';
+    const distHomeSq =
+      (rodent.x - rodent.burrowX) ** 2 + (rodent.z - rodent.burrowZ) ** 2;
+    if (distHomeSq > 16 * 16) {
+      const back = Math.atan2(rodent.burrowX - rodent.x, rodent.burrowZ - rodent.z);
+      rodent.wanderAngle = back + rng.range(-0.4, 0.4);
+    } else {
+      rodent.wanderAngle += rng.range(-1.8, 1.8) * dt;
+    }
+    return {
+      desiredHeading: rodent.wanderAngle,
+      targetSpeed: rodent.maxSpeed * 0.68,
     };
   }
 

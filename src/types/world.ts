@@ -4,6 +4,7 @@ export type BiomeId =
   | 'temperate_meadow'
   | 'temperate_forest'
   | 'rainforest'
+  | 'swamp'
   | 'savanna'
   | 'desert'
   | 'alpine';

@@ -3,6 +3,7 @@ import type {
   GrassProp,
   LilyPadProp,
   PlantEntity,
+  RoadCritterProp,
   RockProp,
   SleepSite,
   SpatialItem,
@@ -21,10 +22,11 @@ export interface ChunkProps {
   grass: GrassProp[];
   tallGrassPoints: { x: number; z: number }[];
   lilyPads: LilyPadProp[];
+  roadCritters: RoadCritterProp[];
 }
 
 export const MAX_PLANTS_CAPACITY = 800;
-export const MAX_SLEEP_SITES = 60;
+export const MAX_SLEEP_SITES = 85;
 const MAX_CACHED_CHUNKS = 180;
 
 function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
@@ -42,6 +44,8 @@ export class EnvironmentSystem {
   readonly plants: PlantEntity[] = [];
   readonly sleepSites: SleepSite[] = [];
   readonly waterSpots: SpatialItem[] = [];
+  readonly swimSpots: SpatialItem[] = [];
+  readonly roadSpots: SpatialItem[] = [];
 
   private readonly chunkCache = new Map<string, ChunkProps>();
   private nextPlantId = 1;
@@ -79,6 +83,7 @@ export class EnvironmentSystem {
     const grass: GrassProp[] = [];
     const tallGrassPoints: { x: number; z: number }[] = [];
     const lilyPads: LilyPadProp[] = [];
+    const roadCritters: RoadCritterProp[] = [];
 
     // 1. Vast Dense Forests, Weeping Willows near waterbanks, & Savanna/Desert Flora
     const seedPhaseForest = (terrain.seed % 997) * 0.017;
@@ -93,39 +98,43 @@ export class EnvironmentSystem {
 
         const y = terrain.getHeightAt(x, z);
         if (y < WATER_LEVEL + 0.22) continue;
+        if (terrain.getRoadFactor(x, z) > 0.24) continue;
         const biome = terrain.getBiomeAt(x, z, y);
         const def = BIOME_DEFINITIONS[biome];
 
-        // Broad forest clearing wave (vast continuous forests with natural glades)
-        const gladeWave =
-          Math.sin(x * 0.017 + z * 0.013 + seedPhaseForest) *
-            Math.cos(z * 0.016 - x * 0.012 - seedPhaseForest) +
-          Math.sin((x - z) * 0.011 + seedPhaseForest) * 0.35;
+        // Contrast between open sunlit clearings ("some trees") and dense full forests ("full forest")
+        const forestZone =
+          Math.sin(x * 0.0088 + z * 0.0068 + seedPhaseForest) *
+            Math.cos(z * 0.0092 - x * 0.0074 - seedPhaseForest) +
+          Math.sin((x - z) * 0.0052 + seedPhaseForest) * 0.28;
         const isVastForestBiome =
           biome === 'temperate_forest' ||
           biome === 'rainforest' ||
-          biome === 'taiga';
-        const groveMult =
-          isVastForestBiome
-            ? gladeWave > -0.42
-              ? 1.9
-              : 0.45
-            : gladeWave > 0.25
-              ? 1.35
-              : 0.45;
-        const acceptProb = Math.min(1, (def.treeDensity / 1.35) * groveMult);
-        // Consume this slot whether accepted or rejected so desert/tundra stay open
+          biome === 'taiga' ||
+          biome === 'swamp';
+        const inFullForest = isVastForestBiome && forestZone > 0.04;
+        const inSmallGrove = !inFullForest && forestZone > 0.32;
+        const groveMult = inFullForest
+          ? 2.55
+          : inSmallGrove
+            ? 0.65
+            : isVastForestBiome
+              ? 0.24
+              : 0.22;
+        const acceptProb = Math.min(1, (def.treeDensity / 1.25) * groveMult);
+        // Consume this slot whether accepted or rejected so open clearings keep just scattered trees
         if (rng.next() > acceptProb) break;
-        const minTreeSep = isVastForestBiome ? 2.05 : 4.6;
+        const minTreeSep = inFullForest ? 1.68 : isVastForestBiome ? 7.2 : 8.8;
         if (this.tooCloseToList(trees, x, z, minTreeSep)) continue;
 
-        const isNearWater = y < WATER_LEVEL + 2.3;
+        const isNearWater = y < WATER_LEVEL + 2.6;
         const isWillow =
-          isNearWater &&
-          biome !== 'desert' &&
-          biome !== 'alpine' &&
-          biome !== 'tundra' &&
-          rng.next() < 0.42;
+          (biome === 'swamp' && rng.next() < 0.72) ||
+          (isNearWater &&
+            biome !== 'desert' &&
+            biome !== 'alpine' &&
+            biome !== 'tundra' &&
+            rng.next() < 0.46);
 
         const scaleBase = isWillow
           ? rng.range(1.05, 1.48)
@@ -160,6 +169,7 @@ export class EnvironmentSystem {
     for (let slot = 0; slot < config.rocksPerChunk; slot++) {
       const x = baseX + rng.range(1, config.chunkSize - 1);
       const z = baseZ + rng.range(1, config.chunkSize - 1);
+      if (terrain.getRoadFactor(x, z) > 0.22) continue;
       const y = terrain.getHeightAt(x, z);
       const biome = terrain.getBiomeAt(x, z, y);
       const def = BIOME_DEFINITIONS[biome];
@@ -189,6 +199,7 @@ export class EnvironmentSystem {
 
       const y = terrain.getHeightAt(x, z);
       if (y < WATER_LEVEL + 0.18) continue;
+      if (terrain.getRoadFactor(x, z) > 0.25) continue;
       const biome = terrain.getBiomeAt(x, z, y);
       const def = BIOME_DEFINITIONS[biome];
       const acceptProb = Math.min(1, def.grassDensity / 1.45);
@@ -251,6 +262,32 @@ export class EnvironmentSystem {
       });
     }
 
+    // 5. Tiny sunlit critters, desert beetles, basking lizards & burrow mounds along warm roads
+    for (let slot = 0; slot < 42 && roadCritters.length < 18; slot++) {
+      const x = baseX + rng.range(1, config.chunkSize - 1);
+      const z = baseZ + rng.range(1, config.chunkSize - 1);
+      const road = terrain.getRoadFactor(x, z);
+      const y = terrain.getHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.5) continue;
+      const biome = terrain.getBiomeAt(x, z, y);
+      const isWarm =
+        biome === 'savanna' || biome === 'desert' || road > 0.08;
+      if (!isWarm) continue;
+      if (road < 0.08 && rng.next() > 0.25) continue;
+      if (this.tooCloseToList(roadCritters, x, z, 2.2)) continue;
+      const rKind = rng.next();
+      const kind: RoadCritterProp['kind'] =
+        rKind < 0.34 ? 'burrow' : rKind < 0.68 ? 'lizard' : 'beetle';
+      roadCritters.push({
+        x,
+        y,
+        z,
+        scale: rng.range(0.85, 1.35),
+        rotationY: rng.range(0, Math.PI * 2),
+        kind,
+      });
+    }
+
     const entry: ChunkProps = {
       key,
       cx,
@@ -260,6 +297,7 @@ export class EnvironmentSystem {
       grass,
       tallGrassPoints,
       lilyPads,
+      roadCritters,
     };
     this.chunkCache.set(key, entry);
 
@@ -287,6 +325,8 @@ export class EnvironmentSystem {
     this.plants.length = 0;
     this.sleepSites.length = 0;
     this.waterSpots.length = 0;
+    this.swimSpots.length = 0;
+    this.roadSpots.length = 0;
     this.nextPlantId = 1;
 
     const ecoRadius = terrain.ecosystemRadius;
@@ -336,6 +376,28 @@ export class EnvironmentSystem {
         rotationY: rng.range(0, Math.PI * 2),
         biome,
       });
+    }
+
+    // Sample warm-region roads & open steppe burrow habitats for rodents and soaring raptors
+    let roadSpotId = 1;
+    for (
+      let x = -ecoRadius * 1.1;
+      x <= ecoRadius * 1.1 && this.roadSpots.length < 85;
+      x += 10
+    ) {
+      for (
+        let z = -ecoRadius * 1.1;
+        z <= ecoRadius * 1.1 && this.roadSpots.length < 85;
+        z += 10
+      ) {
+        if (x * x + z * z > (ecoRadius * 1.1) ** 2) continue;
+        if (terrain.getRoadFactor(x, z) > 0.14) {
+          const ry = terrain.getHeightAt(x, z);
+          if (ry >= WATER_LEVEL + 0.6) {
+            this.roadSpots.push({ id: roadSpotId++, x, z });
+          }
+        }
+      }
     }
 
     // Sample shallow riverbank & lake-edge drinking points via systematic shore sweep
@@ -388,54 +450,152 @@ export class EnvironmentSystem {
       }
     }
 
-    // Populate natural sleep habitats: willow groves, forest hollows, lakeshores, rock dens, & mountain caves
+    // Sample submerged swim points for fish & crocodiles across rivers, lakes & swamps
+    let swimId = 1;
+    const swimScanRadius = ecoRadius * 1.18;
+    for (
+      let x = -swimScanRadius;
+      x <= swimScanRadius && this.swimSpots.length < 110;
+      x += 8
+    ) {
+      for (
+        let z = -swimScanRadius;
+        z <= swimScanRadius && this.swimSpots.length < 110;
+        z += 8
+      ) {
+        if (x * x + z * z > swimScanRadius * swimScanRadius) continue;
+        const y = terrain.getHeightAt(x, z);
+        if (y < WATER_LEVEL - 0.55) {
+          this.swimSpots.push({ id: swimId++, x, z });
+        }
+      }
+    }
+    // Also probe radially inward from shorelines so narrow river beds always host fish
+    for (let w = 0; w < this.waterSpots.length && this.swimSpots.length < 120; w++) {
+      const ws = this.waterSpots[w];
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        for (const dist of [4, 7, 10]) {
+          const sx = ws.x + Math.cos(ang) * dist;
+          const sz = ws.z + Math.sin(ang) * dist;
+          if (terrain.getHeightAt(sx, sz) < WATER_LEVEL - 0.45) {
+            if (!this.tooCloseToList(this.swimSpots, sx, sz, 6)) {
+              this.swimSpots.push({ id: swimId++, x: sx, z: sz });
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    // Populate natural covered sleep habitats:
+    // - 'tree_shade' tucked underneath dense forest trees & willows (safe herbivore shade)
+    // - 'cave' recessed into steep hills & mountain slopes
+    // - 'mudbank' basking shores at river/swamp water edges for crocodilians
+    // - 'nest' elevated perches in trees & high rocky ridges for birds
     let sleepAttempts = 0;
     this.nextSleepSiteId = 1;
-    while (this.sleepSites.length < 28 && sleepAttempts < 520) {
-      sleepAttempts++;
-      let x: number;
-      let z: number;
-      // Bias ~1/3 of initial sleep habitats beneath willow / riverside shores or forest stands
-      if (sleepAttempts % 3 === 0 && this.waterSpots.length > 0) {
-        const ws = this.waterSpots[sleepAttempts % this.waterSpots.length];
-        const a = rng.range(0, Math.PI * 2);
-        const d = rng.range(3.5, 9.0);
-        x = ws.x + Math.cos(a) * d;
-        z = ws.z + Math.sin(a) * d;
-      } else {
-        const angle = rng.range(0, Math.PI * 2);
-        const r = Math.sqrt(rng.next()) * ecoRadius * 0.9;
-        x = Math.cos(angle) * r;
-        z = Math.sin(angle) * r;
-      }
 
-      const slope = terrain.getSlopeAt(x, z);
-      if (slope > 0.36) continue;
-      const y = terrain.getHeightAt(x, z);
-      if (y < WATER_LEVEL + 0.35) continue;
-      if (this.tooCloseToList(this.ecosystemTrees, x, z, 2.2)) continue;
-      if (this.tooCloseToList(this.sleepSites, x, z, 24)) continue;
-
-      const biome = terrain.getBiomeAt(x, z, y);
-      const kind: 'grove' | 'den' | 'cave' =
-        slope > 0.21 || (biome === 'alpine' && slope > 0.14)
-          ? 'cave'
-          : slope > 0.12 ||
-              biome === 'taiga' ||
-              biome === 'tundra' ||
-              biome === 'desert'
-            ? 'den'
-            : 'grove';
-
+    // A. Shaded under-tree & under-willow beds directly under real tree canopies (herbivores & woodland wildlife)
+    for (
+      let i = 0;
+      i < this.ecosystemTrees.length && this.sleepSites.length < 22;
+      i += Math.max(1, Math.floor(this.ecosystemTrees.length / 32))
+    ) {
+      const tr = this.ecosystemTrees[i];
+      if (tr.biome === 'desert') continue;
+      const a = rng.range(0, Math.PI * 2);
+      const sx = tr.x + Math.cos(a) * 1.28;
+      const sz = tr.z + Math.sin(a) * 1.28;
+      const sy = terrain.getHeightAt(sx, sz);
+      if (sy < WATER_LEVEL + 0.35 || terrain.getSlopeAt(sx, sz) > 0.28) continue;
+      if (this.tooCloseToList(this.sleepSites, sx, sz, 16)) continue;
       this.sleepSites.push({
         id: this.nextSleepSiteId++,
-        x,
-        y,
-        z,
-        radius: 4.5,
-        biome,
-        kind,
+        x: sx,
+        y: sy,
+        z: sz,
+        radius: 3.9,
+        biome: tr.biome,
+        kind: 'tree_shade',
       });
+    }
+
+    // A2. Bird nests built securely atop real tall trees
+    for (
+      let i = 3;
+      i < this.ecosystemTrees.length && this.sleepSites.length < 29;
+      i += Math.max(1, Math.floor(this.ecosystemTrees.length / 10))
+    ) {
+      const tr = this.ecosystemTrees[i];
+      if (tr.biome === 'desert') continue;
+      if (this.tooCloseToList(this.sleepSites, tr.x, tr.z, 22)) continue;
+      this.sleepSites.push({
+        id: this.nextSleepSiteId++,
+        x: tr.x,
+        y: tr.y + tr.scale * 3.85,
+        z: tr.z,
+        radius: 3.1,
+        biome: tr.biome,
+        kind: 'nest',
+      });
+    }
+
+    // B. Crocodile mudbanks beside rivers, lakes & swamps
+    for (
+      let i = 0;
+      i < this.waterSpots.length && this.sleepSites.length < 38;
+      i += Math.max(1, Math.floor(this.waterSpots.length / 10))
+    ) {
+      const ws = this.waterSpots[i];
+      const wy = terrain.getHeightAt(ws.x, ws.z);
+      if (this.tooCloseToList(this.sleepSites, ws.x, ws.z, 18)) continue;
+      this.sleepSites.push({
+        id: this.nextSleepSiteId++,
+        x: ws.x,
+        y: wy,
+        z: ws.z,
+        radius: 3.6,
+        biome: terrain.getBiomeAt(ws.x, ws.z, wy),
+        kind: 'mudbank',
+      });
+    }
+
+    // C. Recessed hillside caves & mossy woodland hollows (no artificial flat boulder rings)
+    while (this.sleepSites.length < 48 && sleepAttempts < 700) {
+      sleepAttempts++;
+      const angle = rng.range(0, Math.PI * 2);
+      const r = Math.sqrt(rng.next()) * ecoRadius * 0.9;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const slope = terrain.getSlopeAt(x, z);
+      const y = terrain.getHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.5) continue;
+      if (terrain.getRoadFactor(x, z) > 0.12) continue;
+      if (this.tooCloseToList(this.sleepSites, x, z, 20)) continue;
+
+      const biome = terrain.getBiomeAt(x, z, y);
+      if (slope > 0.25 && slope <= 0.48) {
+        this.sleepSites.push({
+          id: this.nextSleepSiteId++,
+          x,
+          y,
+          z,
+          radius: 4.5,
+          biome,
+          kind: 'cave',
+        });
+      } else if (slope <= 0.24 && !this.tooCloseToList(this.ecosystemTrees, x, z, 2.2)) {
+        this.sleepSites.push({
+          id: this.nextSleepSiteId++,
+          x,
+          y,
+          z,
+          radius: 4.0,
+          biome,
+          kind: 'den',
+        });
+      }
     }
   }
 
@@ -522,21 +682,25 @@ export class EnvironmentSystem {
     x: number,
     z: number,
     terrain: TerrainGenerator,
-    kind: 'grove' | 'den' | 'cave' = 'den',
-    minSpacing = 28
+    kind: SleepSite['kind'] = 'den',
+    minSpacing = 24,
+    customY?: number
   ): SleepSite | null {
     if (this.sleepSites.length >= MAX_SLEEP_SITES) return null;
-    const y = terrain.getHeightAt(x, z);
-    if (y < WATER_LEVEL + 0.45) return null;
+    const groundY = terrain.getHeightAt(x, z);
+    if (kind !== 'nest' && kind !== 'mudbank' && groundY < WATER_LEVEL + 0.35) {
+      return null;
+    }
     if (this.tooCloseToList(this.sleepSites, x, z, minSpacing)) return null;
 
-    const biome = terrain.getBiomeAt(x, z, y);
+    const y = customY ?? groundY;
+    const biome = terrain.getBiomeAt(x, z, groundY);
     const site: SleepSite = {
       id: this.nextSleepSiteId++,
       x,
       y,
       z,
-      radius: 4.6,
+      radius: kind === 'nest' ? 3.2 : 4.6,
       biome,
       kind,
     };

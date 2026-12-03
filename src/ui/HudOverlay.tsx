@@ -196,12 +196,33 @@ export function HudOverlay({
                 </>
               )}
 
+              {possessed.alive && possessed.pregnantPct > 0 && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#ffb3d9', fontWeight: 700 }}>
+                    Pregnant {possessed.pregnantPct}%
+                  </span>
+                </>
+              )}
+
+              {possessed.alive && possessed.partnerPregnantPct > 0 && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#ffb3d9', fontWeight: 700 }}>
+                    Partner Pregnant {possessed.partnerPregnantPct}%
+                  </span>
+                </>
+              )}
+
               {possessed.alive && (
                 <>
                   <span className="pill-sep" />
                   <span style={{ color: '#9fb3c8', fontSize: '11px' }}>
-                    [E] Court · [B] Den · [F] Drink
-                    {possessed.type === 'carnivore' &&
+                    {possessed.locomotion === 'bird'
+                      ? '[Space/R] Ascend · [C] Descend · [N/B] Nest · [E] Court · [M] Mate'
+                      : `[E] Court${possessed.mateAttracted ? ' · [M] Mate ♥' : ''} · [B] Shelter · [F] Drink`}
+                    {possessed.locomotion !== 'bird' &&
+                      possessed.type === 'carnivore' &&
                       (possessed.carryingKill
                         ? possessed.hasFamilyNearby
                           ? ' · [G] Feed Family · [F] Eat'
@@ -274,7 +295,11 @@ export function HudOverlay({
 
             {possessed.alive && possessed.nearbyAnimal && (
               <div className="hud-pill-bar spotted-strip">
-                <span>Spotted:</span>
+                <span>
+                  {possessed.locomotion === 'bird' && possessed.nearbyAnimal.exposed
+                    ? 'Aerial Sight:'
+                    : 'Spotted:'}
+                </span>
                 <span
                   className="dot"
                   style={{ background: possessed.nearbyAnimal.badgeColor }}
@@ -296,11 +321,29 @@ export function HudOverlay({
                   · G{possessed.nearbyAnimal.generation} ·{' '}
                   {possessed.nearbyAnimal.distance}m
                 </span>
+                {possessed.locomotion === 'bird' &&
+                  possessed.nearbyAnimal.exposed && (
+                    <>
+                      <span className="pill-sep" />
+                      <span style={{ color: '#fbbf24', fontWeight: 700 }}>
+                        OUT · Exposed! [C] Stoop Dive
+                      </span>
+                    </>
+                  )}
                 {possessed.nearbyAnimal.canMateWith && (
                   <>
                     <span className="pill-sep" />
-                    <span style={{ color: '#ff9ad2', fontWeight: 700 }}>
-                      ♥ [E] {possessed.courtshipLabel} ({possessed.nearbyAnimal.attraction}%)
+                    <span
+                      style={{
+                        color: possessed.nearbyAnimal.readyToMate
+                          ? '#7ef7b0'
+                          : '#ff9ad2',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {possessed.nearbyAnimal.readyToMate
+                        ? '♥ Scent Bonded! Press [M] to Mate (100%)'
+                        : `♥ [E] ${possessed.courtshipLabel} (${possessed.nearbyAnimal.attraction}%)`}
                     </span>
                   </>
                 )}

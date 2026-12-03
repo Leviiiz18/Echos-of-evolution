@@ -11,7 +11,7 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-export const WATER_LEVEL = 4.2;
+export const WATER_LEVEL = 5.0;
 export const DEEP_WATER_LEVEL = WATER_LEVEL - 1.05; // Deeper water blocks animals from walking across rivers/lakes
 
 /**
@@ -84,31 +84,70 @@ export class TerrainGenerator {
   }
 
   /**
-   * Returns 0..1 strength of meandering lowland/forest river channels at (x, z).
+   * Returns 0..1 strength of broad river valley floodplain and wet river channel.
    */
-  getRiverFactor(x: number, z: number): number {
+  private getRiverValleyAndChannel(
+    x: number,
+    z: number
+  ): { valley: number; channel: number } {
     const distFromOrigin = Math.hypot(x, z);
-    // Keep immediate spawn valley clear so starter animals never spawn submerged
-    if (distFromOrigin < 28) return 0;
+    if (distFromOrigin < 22) return { valley: 0, channel: 0 };
 
     const sx = x + this.offsetX;
     const sz = z + this.offsetZ;
-    const warpA = (this.fbm(sx * 0.0065 + 41.2, sz * 0.0065 - 17.8, 2) - 0.5) * 48;
-    const warpB = (this.fbm(sx * 0.0065 - 88.4, sz * 0.0065 + 63.1, 2) - 0.5) * 48;
+    const warpA = (this.fbm(sx * 0.0052 + 41.2, sz * 0.0052 - 17.8, 2) - 0.5) * 56;
+    const warpB = (this.fbm(sx * 0.0052 - 88.4, sz * 0.0052 + 63.1, 2) - 0.5) * 56;
 
-    // Two broad winding river systems winding across forests and valleys
-    const chA = Math.abs(Math.sin((x + warpA) * 0.011 + Math.cos(z * 0.008) * 0.85));
-    const chB = Math.abs(Math.cos((z + warpB) * 0.01 + Math.sin(x * 0.0075) * 0.8));
-
-    const riverA = clamp01((0.165 - chA) / 0.165);
-    const riverB = clamp01((0.145 - chB) / 0.145);
-    const rawRiver = Math.max(riverA, riverB * 0.92);
-    if (rawRiver <= 0.01) return 0;
+    // Two wide winding river systems carving broad valleys across the world
+    const chA = Math.abs(Math.sin((x + warpA) * 0.0082 + Math.cos(z * 0.0062) * 0.9));
+    const chB = Math.abs(Math.cos((z + warpB) * 0.0078 + Math.sin(x * 0.0058) * 0.85));
+    const minCh = Math.min(chA, chB);
 
     const rawClimate = this.getRawClimateAt(x, z);
-    const moistureAllow = clamp01((rawClimate.moisture - 0.24) / 0.26);
-    const originEase = clamp01((distFromOrigin - 28) / 36);
-    return clamp01(rawRiver * moistureAllow * originEase);
+    const moistureAllow = clamp01((rawClimate.moisture - 0.15) / 0.18);
+    const originEase = clamp01((distFromOrigin - 22) / 38);
+    const gate = moistureAllow * originEase;
+
+    // Flat 1.0 floodplain across entire channel + immediate banks (minCh <= 0.28), tapering out smoothly to hills (minCh <= 0.68)
+    const valley = clamp01((0.68 - minCh) / 0.4) * gate;
+    const channel = clamp01((0.23 - minCh) / 0.23) * gate;
+    return { valley, channel };
+  }
+
+  /**
+   * Returns 0..1 strength of meandering lowland/forest river channels at (x, z).
+   */
+  getRiverFactor(x: number, z: number): number {
+    return this.getRiverValleyAndChannel(x, z).channel;
+  }
+
+  /**
+   * Returns 0..1 strength of warm-region sun-baked dirt roads/trails at (x, z).
+   */
+  getRoadFactor(x: number, z: number): number {
+    const distFromOrigin = Math.hypot(x, z);
+    if (distFromOrigin < 20) return 0;
+
+    const rawClimate = this.getRawClimateAt(x, z);
+    // Trade/game trails wind naturally through warm savanna, desert & warm steppe regions
+    const warmAllow =
+      clamp01((rawClimate.temperature - 0.47) / 0.16) *
+      clamp01((0.68 - rawClimate.moisture) / 0.18);
+    if (warmAllow <= 0.02) return 0;
+
+    const sx = x + this.offsetX;
+    const sz = z + this.offsetZ;
+    const roadWarp =
+      (this.fbm(sx * 0.0044 - 31.2, sz * 0.0044 + 52.6, 2) - 0.5) * 46;
+    const chR = Math.abs(
+      Math.sin((x * 0.62 + z * 0.78 + roadWarp) * 0.0072)
+    );
+    const rawRoad = clamp01((0.056 - chR) / 0.056);
+    if (rawRoad <= 0.01) return 0;
+
+    const { channel } = this.getRiverValleyAndChannel(x, z);
+    const dryGate = 1 - clamp01(channel * 2.1);
+    return clamp01(rawRoad * warmAllow * dryGate);
   }
 
   /**
@@ -137,51 +176,88 @@ export class TerrainGenerator {
       (Math.sin(sx * 0.065 + sz * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.8;
 
     const baseHeight =
-      Math.max(
-        1.5,
-        (macro * this.maxHeight * 0.46 +
-          meso * this.maxHeight * 0.28 +
-          knolls * this.maxHeight * 0.14 -
-          1.4) *
-          this.reliefScale
-      );
-    const highlandBlend = Math.max(0, (macro - 0.42) / 0.58);
-    const alpineCrest = Math.pow(Math.max(0, (macro - 0.5) / 0.5), 1.3);
-    // Keep the immediate origin clearing passable while lifting nearby hills & distant mountains
+      WATER_LEVEL +
+      0.85 +
+      (macro * 0.4 + meso * 0.24 + knolls * 0.1) *
+        this.maxHeight *
+        0.34 *
+        this.reliefScale;
+    const highlandBlend = Math.max(0, (macro - 0.52) / 0.48);
+    const alpineCrest = Math.pow(Math.max(0, (macro - 0.58) / 0.42), 1.25);
+    // Keep the immediate origin clearing passable while lifting distant hills & mountains
     const distFromOrigin = Math.hypot(x, z);
     const originValleyEase = clamp01((distFromOrigin - 18) / 58);
+    const { valley: valleyMask, channel: riverMask } =
+      this.getRiverValleyAndChannel(x, z);
+    const valleySuppression = 1 - Math.min(1, valleyMask * 1.15);
     const mountainBoost =
-      (ridge * highlandBlend * 0.85 + alpineCrest * (0.45 + ridge * 0.75)) *
+      (ridge * highlandBlend * 0.95 + alpineCrest * (0.55 + ridge * 0.85)) *
       this.maxHeight *
+      1.15 *
       this.reliefScale *
-      originValleyEase;
+      originValleyEase *
+      valleySuppression;
 
     const rawHeight =
-      baseHeight * (1 - aridFactor * 0.28) +
-      mountainBoost * (1 - aridFactor * 0.55) +
+      baseHeight * (1 - aridFactor * 0.18) +
+      mountainBoost * (1 - aridFactor * 0.52) +
       aridFactor * duneWave;
 
-    // Carve deeper lake basins (impassable deep center, wadeable shoreline) and winding forest rivers
+    // Carve lake basins (impassable deep center, gently sloping green/sandy shoreline)
     const basinMask =
-      clamp01((0.46 - macro) / 0.17) *
-      clamp01((rawClimate.moisture - 0.28) / 0.22) *
+      clamp01((0.45 - macro) / 0.16) *
+      clamp01((rawClimate.moisture - 0.26) / 0.22) *
       (1 - aridFactor) *
       originValleyEase;
 
     const lakeCore = basinMask * basinMask;
     const lakeFloor = Math.min(
       rawHeight,
-      WATER_LEVEL - 0.7 - lakeCore * 2.9 + meso * 0.45
+      WATER_LEVEL - 0.45 - lakeCore * 2.55 + meso * 0.35
     );
-    let h = rawHeight * (1 - basinMask * 0.88) + lakeFloor * (basinMask * 0.88);
+    let h = rawHeight * (1 - basinMask * 0.9) + lakeFloor * (basinMask * 0.9);
 
-    const riverMask = this.getRiverFactor(x, z);
-    if (riverMask > 0.01) {
-      const channelShape = Math.pow(riverMask, 0.85);
-      const riverFloor = WATER_LEVEL - 0.45 - riverMask * riverMask * 2.65;
-      if (h > riverFloor) {
-        h = h * (1 - channelShape) + riverFloor * channelShape;
+    if (valleyMask > 0.01) {
+      // Gently ease hills down to low IRL riverbanks (~0.6m..1.5m above water) across a broad floodplain
+      const floodplainHeight = WATER_LEVEL + 0.62 + meso * 0.85;
+      const flatten = valleyMask * valleyMask * (3 - 2 * valleyMask);
+      if (h > floodplainHeight) {
+        h = h * (1 - flatten) + floodplainHeight * flatten;
       }
+    }
+
+    if (riverMask > 0.008) {
+      // Broad IRL U-shaped river channel with gentle sandy banks and deep central water
+      const u = riverMask;
+      const bankEase = u * u * (3 - 2 * u);
+      const centerT = clamp01((u - 0.2) / 0.45);
+      const centerSmooth = centerT * centerT * (3 - 2 * centerT);
+      const riverFloor =
+        WATER_LEVEL + 0.38 - bankEase * 0.95 - centerSmooth * 2.15;
+      if (h > riverFloor) {
+        h = h * (1 - bankEase) + riverFloor * bankEase;
+      }
+    }
+
+    // Braided murky Cypress Swamp wetlands & mud hummocks
+    const swampFactor =
+      clamp01((rawClimate.moisture - 0.72) / 0.22) *
+      clamp01((rawClimate.temperature - 0.46) / 0.28) *
+      originValleyEase;
+    if (swampFactor > 0.02) {
+      const marshUndulation =
+        this.fbm(sx * 0.045 + 11.4, sz * 0.045 - 23.1, 2) - 0.47;
+      const swampFloor = WATER_LEVEL + marshUndulation * 2.8;
+      h = h * (1 - swampFactor * 0.82) + swampFloor * (swampFactor * 0.82);
+    }
+
+    // Gently level small terrain bumps along warm-region roads
+    const roadMask = this.getRoadFactor(x, z);
+    if (roadMask > 0.02 && h > WATER_LEVEL + 0.8) {
+      const roadGrade =
+        Math.max(WATER_LEVEL + 1.2, baseHeight * 0.82 + 0.6);
+      const rm = roadMask * roadMask * (3 - 2 * roadMask);
+      h = h * (1 - rm * 0.58) + roadGrade * (rm * 0.58);
     }
 
     return h;
@@ -284,20 +360,35 @@ export class TerrainGenerator {
       tint
     );
 
-    if (height < WATER_LEVEL + 0.55) {
-      const bankBlend = clamp01((WATER_LEVEL + 0.55 - height) / 0.65);
-      const deepBlend = clamp01((WATER_LEVEL - height) / 1.1);
-      // Warm damp shore pebbles transitioning into rich mineral lakebed
-      const shoreR = 0.53 + tint * 0.6;
-      const shoreG = 0.48 + tint * 0.5;
+    if (height < WATER_LEVEL + 1.05 && slope < 0.65) {
+      const bankBlend = clamp01((WATER_LEVEL + 1.05 - height) / 1.15);
+      const deepBlend = clamp01((WATER_LEVEL - height) / 1.25);
+      // Warm sandy/pebble riverbank transitioning into rich mineral riverbed
+      const shoreR = 0.58 + tint * 0.6;
+      const shoreG = 0.51 + tint * 0.5;
       const shoreB = 0.39 + tint * 0.4;
-      const bedR = shoreR * (1 - deepBlend) + 0.21 * deepBlend;
+      const bedR = shoreR * (1 - deepBlend) + 0.2 * deepBlend;
       const bedG = shoreG * (1 - deepBlend) + 0.28 * deepBlend;
-      const bedB = shoreB * (1 - deepBlend) + 0.27 * deepBlend;
+      const bedB = shoreB * (1 - deepBlend) + 0.26 * deepBlend;
       return [
         base[0] * (1 - bankBlend) + bedR * bankBlend,
         base[1] * (1 - bankBlend) + bedG * bankBlend,
         base[2] * (1 - bankBlend) + bedB * bankBlend,
+      ];
+    }
+
+    // Warm compacted earthen road / sunlit trade trail in warm regions
+    const roadMask = this.getRoadFactor(x, z);
+    if (roadMask > 0.05 && height >= WATER_LEVEL + 0.65) {
+      const rMix = clamp01((roadMask - 0.05) / 0.55);
+      const rutShade = roadMask > 0.5 && roadMask < 0.86 ? 0.88 : 1.0;
+      const roadR = (0.74 + tint * 0.5) * rutShade;
+      const roadG = (0.58 + tint * 0.45) * rutShade;
+      const roadB = (0.37 + tint * 0.3) * rutShade;
+      return [
+        base[0] * (1 - rMix) + roadR * rMix,
+        base[1] * (1 - rMix) + roadG * rMix,
+        base[2] * (1 - rMix) + roadB * rMix,
       ];
     }
 

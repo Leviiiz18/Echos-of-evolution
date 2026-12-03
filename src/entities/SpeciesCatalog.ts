@@ -6,13 +6,19 @@ export type HerbivoreKind =
   | 'meadow_gazelle'
   | 'moss_tapir'
   | 'frost_elk'
-  | 'sand_oryx';
+  | 'sand_oryx'
+  | 'steppe_rodent'
+  | 'river_trout'
+  | 'rock_pigeon'
+  | 'coastal_gull';
 
 export type CarnivoreKind =
   | 'crimson_wolf'
   | 'shadow_panther'
   | 'amber_jackal'
-  | 'frost_lynx';
+  | 'frost_lynx'
+  | 'swamp_croc'
+  | 'golden_eagle';
 
 export type SpeciesKind = HerbivoreKind | CarnivoreKind;
 
@@ -88,6 +94,20 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     courtshipKind: 'horn_strut',
     courtshipLabel: 'Horn Strut',
   },
+  steppe_rodent: {
+    id: 'steppe_rodent',
+    name: 'Steppe Rodent',
+    trophic: 'herbivore',
+    bodyColor: 0xdaa04b,
+    accentColor: 0xfff0d1,
+    badgeColor: '#f2b949',
+    speedMult: 0.96,
+    sizeMult: 0.48,
+    visionMult: 1.08,
+    efficiencyMult: 1.12,
+    courtshipKind: 'duet_trot',
+    courtshipLabel: 'Chirp & Nose-Touch',
+  },
   crimson_wolf: {
     id: 'crimson_wolf',
     name: 'Crimson Wolf',
@@ -144,6 +164,76 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     courtshipKind: 'yowl_scrape',
     courtshipLabel: 'Yowl & Scrape',
   },
+  swamp_croc: {
+    id: 'swamp_croc',
+    name: 'Swamp Crocodile',
+    trophic: 'carnivore',
+    bodyColor: 0x3f5e32,
+    accentColor: 0x23331c,
+    badgeColor: '#5c8a47',
+    speedMult: 0.95,
+    sizeMult: 1.24,
+    visionMult: 1.02,
+    efficiencyMult: 1.12,
+    courtshipKind: 'whistle_trail',
+    courtshipLabel: 'Water-Slap & Bellow',
+  },
+  golden_eagle: {
+    id: 'golden_eagle',
+    name: 'Golden Eagle',
+    trophic: 'carnivore',
+    bodyColor: 0x5c3e26,
+    accentColor: 0xd9a441,
+    badgeColor: '#d99b38',
+    speedMult: 1.38,
+    sizeMult: 0.88,
+    visionMult: 1.35,
+    efficiencyMult: 1.08,
+    courtshipKind: 'prance_display',
+    courtshipLabel: 'Sky Spiral Dive',
+  },
+  river_trout: {
+    id: 'river_trout',
+    name: 'Silver River Fish',
+    trophic: 'herbivore',
+    bodyColor: 0x62a8bd,
+    accentColor: 0xdcf4fa,
+    badgeColor: '#67c8e0',
+    speedMult: 0.88,
+    sizeMult: 0.56,
+    visionMult: 0.85,
+    efficiencyMult: 1.15,
+    courtshipKind: 'duet_trot',
+    courtshipLabel: 'Fin Shimmer',
+  },
+  rock_pigeon: {
+    id: 'rock_pigeon',
+    name: 'Forest Pigeon',
+    trophic: 'herbivore',
+    bodyColor: 0x7b899e,
+    accentColor: 0x90d1b0,
+    badgeColor: '#98adc4',
+    speedMult: 1.15,
+    sizeMult: 0.55,
+    visionMult: 1.08,
+    efficiencyMult: 1.08,
+    courtshipKind: 'prance_display',
+    courtshipLabel: 'Coo & Tail Fan',
+  },
+  coastal_gull: {
+    id: 'coastal_gull',
+    name: 'River Gull',
+    trophic: 'herbivore',
+    bodyColor: 0xf1f5f9,
+    accentColor: 0x64748b,
+    badgeColor: '#e2e8f0',
+    speedMult: 1.22,
+    sizeMult: 0.62,
+    visionMult: 1.16,
+    efficiencyMult: 1.1,
+    courtshipKind: 'call_roll',
+    courtshipLabel: 'Head-Toss Call',
+  },
 };
 
 const HERBIVORE_KINDS: HerbivoreKind[] = [
@@ -164,6 +254,7 @@ const BIOME_PREFERRED_HERBIVORE: Record<BiomeId, HerbivoreKind> = {
   temperate_meadow: 'meadow_gazelle',
   temperate_forest: 'moss_tapir',
   rainforest: 'moss_tapir',
+  swamp: 'moss_tapir',
   tundra: 'frost_elk',
   alpine: 'frost_elk',
   taiga: 'frost_elk',
@@ -175,6 +266,7 @@ const BIOME_PREFERRED_CARNIVORE: Record<BiomeId, CarnivoreKind> = {
   temperate_meadow: 'crimson_wolf',
   temperate_forest: 'crimson_wolf',
   rainforest: 'shadow_panther',
+  swamp: 'crimson_wolf',
   tundra: 'frost_lynx',
   alpine: 'frost_lynx',
   taiga: 'frost_lynx',
