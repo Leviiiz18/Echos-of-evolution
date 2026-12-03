@@ -283,6 +283,7 @@ export class SceneManager {
     );
     this.vegetationRenderer.updateWind(weatherDt, weatherMods);
     this.vegetationRenderer.syncPlants(this.engine.environment.plants);
+    this.vegetationRenderer.syncSleepSites(this.engine.environment.sleepSites);
     this.organismRenderer.sync(
       this.engine.herbivores,
       this.engine.carnivores,
@@ -366,14 +367,19 @@ export class SceneManager {
     const sprint =
       this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
     const dash = this.keysPressed.has('Space');
+    const court = this.keysPressed.has('KeyE');
+    const makeDen = this.keysPressed.has('KeyB');
 
-    this.engine.setPlayerInput({ forward, turn, sprint, dash });
+    this.engine.setPlayerInput({ forward, turn, sprint, dash, court, makeDen });
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.keysPressed.add(e.code);
 
-    if (e.code === 'Space' && this.engine.getPossessedEntity()) {
+    if (
+      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyB') &&
+      this.engine.getPossessedEntity()
+    ) {
       e.preventDefault();
     }
 

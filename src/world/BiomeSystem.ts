@@ -478,20 +478,47 @@ export function pickWeatherForBiome(
 }
 
 /**
- * Estimates realistic ambient temperature (°C) from biome, time of day, and weather.
+ * Estimates realistic, spatially continuous ambient temperature (°C) by smoothly
+ * interpolating across climate biomes, moisture, elevation lapse rate, time of day, and weather.
  */
 export function computeAmbientTemperatureC(
-  biome: BiomeId,
+  _biome: BiomeId,
   temperature01: number,
   timeOfDay: number,
-  weather: WeatherType
+  weather: WeatherType,
+  moisture01 = 0.5,
+  heightRatio = 0.25
 ): number {
-  const def = BIOME_DEFINITIONS[biome];
   const diurnal = Math.sin((timeOfDay - 0.375) * Math.PI * 2);
-  let tempC =
-    def.baseTempC +
-    (temperature01 - def.idealTemp) * 10 +
-    diurnal * def.diurnalSwingC;
+
+  let wSum = 0;
+  let baseTempSum = 0;
+  let swingSum = 0;
+
+  for (let i = 0; i < CLIMATE_BIOMES.length; i++) {
+    const b = CLIMATE_BIOMES[i];
+    const dt = temperature01 - b.idealTemp;
+    const dm = moisture01 - b.idealMoisture;
+    const w = Math.exp(-(dt * dt + dm * dm) * 4.5);
+    wSum += w;
+    baseTempSum += b.baseTempC * w;
+    swingSum += b.diurnalSwingC * w;
+  }
+
+  // Gentle elevation cooling toward alpine air so climbing hills cools smoothly
+  const alpineT = Math.max(0, Math.min(1, (heightRatio - 0.58) / 0.42));
+  const alpineSmooth = alpineT * alpineT * (3 - 2 * alpineT);
+  const wAlpine = alpineSmooth * (temperature01 < 0.55 ? 0.55 : 0.32) * wSum;
+  const alpineDef = BIOME_DEFINITIONS.alpine;
+  baseTempSum += alpineDef.baseTempC * wAlpine;
+  swingSum += alpineDef.diurnalSwingC * wAlpine;
+  wSum += wAlpine;
+
+  const baseTemp = wSum > 1e-6 ? baseTempSum / wSum : 16;
+  const diurnalSwing = wSum > 1e-6 ? swingSum / wSum : 8;
+  const altitudeCooling = Math.max(0, heightRatio - 0.35) * 5.0;
+
+  let tempC = baseTemp - altitudeCooling + (temperature01 - 0.5) * 4 + diurnal * diurnalSwing;
 
   if (weather === 'rain' || weather === 'thunderstorm') tempC -= 3;
   if (weather === 'snow') tempC -= 4;

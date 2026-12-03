@@ -131,8 +131,23 @@ diffuseColor.rgb += snowCool * snowMask * (0.55 + 0.45 * nearFade);
 float sandRipple = sin(windProj * 2.3 + sMed * 2.1);
 diffuseColor.rgb *= 1.0 + sandRipple * 0.045 * sandMask * nearFade;
 
-// Organic soil / grass micro-grain (subtle natural variation)
-float organicGrain = sBroad * 0.045 + (sFine * 0.032 + sMicro * 0.022) * nearFade;
+// Organic multi-shade green & brown soil/loam mottling on vegetated terrain
+float vegMask = clamp((diffuseColor.g - diffuseColor.r * 0.82) * 4.5, 0.0, 1.0) * (1.0 - snowMask) * (1.0 - sandMask) * (1.0 - cliffMask);
+float soilPatch = smoothstep(0.08, 0.58, -sBroad * 0.62 - sMed * 0.38);
+float olivePatch = smoothstep(0.12, 0.56, sBroad * 0.68 - sMed * 0.32);
+float mossPatch = smoothstep(0.1, 0.55, sMed * 0.65 + sFine * 0.35);
+
+vec3 oliveGreen = diffuseColor.rgb * vec3(1.18, 1.05, 0.66);
+vec3 deepMoss = diffuseColor.rgb * vec3(0.72, 0.95, 0.7);
+vec3 richLoam = vec3(0.36, 0.25, 0.14) * (0.86 + 0.22 * sFine + 0.1 * sMicro);
+
+vec3 mottledVeg = mix(diffuseColor.rgb, oliveGreen, olivePatch * 0.62);
+mottledVeg = mix(mottledVeg, deepMoss, mossPatch * 0.52);
+mottledVeg = mix(mottledVeg, richLoam, soilPatch * 0.58);
+diffuseColor.rgb = mix(diffuseColor.rgb, mottledVeg, vegMask);
+
+// Organic soil / grass micro-grain (multi-scale texture)
+float organicGrain = sBroad * 0.055 + (sFine * 0.055 + sMicro * 0.036) * nearFade;
 diffuseColor.rgb *= 1.0 + organicGrain * (1.0 - snowMask * 0.72);
 
 // Shore & rain wetness

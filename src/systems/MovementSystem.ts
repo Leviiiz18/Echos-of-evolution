@@ -17,6 +17,7 @@ function normalizeAngle(angle: number): number {
  */
 export class MovementSystem {
   private readonly nearbyTrees: TreeObstacle[] = [];
+  private readonly nearbyAllies: CreatureEntity[] = [];
 
   stepCreature(
     creature: CreatureEntity,
@@ -24,9 +25,17 @@ export class MovementSystem {
     terrain: TerrainGenerator,
     treeGrid: SpatialGrid<TreeObstacle>,
     dt: number,
-    speedMultiplier = 1
+    speedMultiplier = 1,
+    allyGrid?: SpatialGrid<CreatureEntity> | null
   ): void {
     if (!creature.alive) return;
+
+    if (creature.courtshipTimer > 0) {
+      creature.courtshipTimer = Math.max(0, creature.courtshipTimer - dt);
+    }
+    if (creature.courtshipCooldown > 0) {
+      creature.courtshipCooldown = Math.max(0, creature.courtshipCooldown - dt);
+    }
 
     let steerX = Math.sin(intent.desiredHeading);
     let steerZ = Math.cos(intent.desiredHeading);
@@ -45,6 +54,38 @@ export class MovementSystem {
         steerX += (dx / dist) * weight;
         steerZ += (dz / dist) * weight;
       }
+    }
+
+    // 1b. Packmate & herd personal-space separation so packs travel together without stacking
+    if (allyGrid) {
+      allyGrid.queryRadius(creature.x, creature.z, 3.8, this.nearbyAllies);
+      if (creature.state !== 'sleep') {
+        for (let i = 0; i < this.nearbyAllies.length; i++) {
+          const other = this.nearbyAllies[i];
+          if (!other.alive || other.id === creature.id) continue;
+          if (creature.state === 'mate' && other.id === creature.targetId) continue;
+
+          const dx = creature.x - other.x;
+          const dz = creature.z - other.z;
+          const distSq = dx * dx + dz * dz;
+          const avoidDist =
+            creature.type === 'carnivore' && other.packId === creature.packId
+              ? 3.2
+              : 2.4;
+          if (distSq < avoidDist * avoidDist) {
+            const dist = Math.sqrt(Math.max(0.0001, distSq));
+            const ux =
+              dist > 0.02 ? dx / dist : (creature.id % 2 === 0 ? 1 : -1) * 0.7;
+            const uz =
+              dist > 0.02 ? dz / dist : (creature.id % 3 === 0 ? 1 : -1) * 0.7;
+            const weight = ((avoidDist - dist) / avoidDist) * 2.0;
+            steerX += ux * weight;
+            steerZ += uz * weight;
+          }
+        }
+      }
+    } else {
+      this.nearbyAllies.length = 0;
     }
 
     // 2. Gentle open-world biome drift only beyond the wide ecosystem radius
@@ -106,8 +147,33 @@ export class MovementSystem {
     creature.vx = Math.sin(creature.heading) * creature.speed;
     creature.vz = Math.cos(creature.heading) * creature.speed;
 
-    const nextX = creature.x + creature.vx * dt;
-    const nextZ = creature.z + creature.vz * dt;
+    let nextX = creature.x + creature.vx * dt;
+    let nextZ = creature.z + creature.vz * dt;
+
+    // Soft collision resolve so packmates and herd members never overlap on top of each other
+    if (allyGrid && this.nearbyAllies.length > 0) {
+      const minSep = 1.65;
+      for (let i = 0; i < this.nearbyAllies.length; i++) {
+        const other = this.nearbyAllies[i];
+        if (!other.alive || other.id === creature.id) continue;
+        if (creature.state === 'mate' && other.id === creature.targetId) continue;
+        const dx = nextX - other.x;
+        const dz = nextZ - other.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minSep * minSep) {
+          const dist = Math.sqrt(distSq);
+          const push = (minSep - dist) * 0.55;
+          if (dist > 0.02) {
+            nextX += (dx / dist) * push;
+            nextZ += (dz / dist) * push;
+          } else {
+            const angle = (creature.id * 2.39996) % (Math.PI * 2);
+            nextX += Math.cos(angle) * push;
+            nextZ += Math.sin(angle) * push;
+          }
+        }
+      }
+    }
 
     creature.x = nextX;
     creature.z = nextZ;
@@ -144,6 +210,12 @@ export class MovementSystem {
     }
     if (creature.injuredTimer > 0) {
       creature.injuredTimer = Math.max(0, creature.injuredTimer - dt);
+    }
+    if (creature.courtshipTimer > 0) {
+      creature.courtshipTimer = Math.max(0, creature.courtshipTimer - dt);
+    }
+    if (creature.courtshipCooldown > 0) {
+      creature.courtshipCooldown = Math.max(0, creature.courtshipCooldown - dt);
     }
 
     if (
@@ -216,7 +288,9 @@ export class MovementSystem {
         ? creature.type === 'carnivore'
           ? 'hunt'
           : 'seekFood'
-        : 'rest';
+        : creature.courtshipTimer > 0
+          ? 'mate'
+          : 'rest';
 
     let nextX = creature.x + Math.sin(creature.heading) * creature.speed * dt;
     let nextZ = creature.z + Math.cos(creature.heading) * creature.speed * dt;

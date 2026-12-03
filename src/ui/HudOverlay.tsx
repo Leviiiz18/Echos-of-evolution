@@ -77,6 +77,14 @@ export function HudOverlay({
                     (possessed.type === 'herbivore'
                       ? 'Herbivore'
                       : 'Carnivore')}{' '}
+                  <span
+                    style={{
+                      color: possessed.sex === 'male' ? '#67c8ff' : '#ff9ad2',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {possessed.sex === 'male' ? '♂' : '♀'}
+                  </span>{' '}
                   · G{possessed.generation}
                 </span>
               </span>
@@ -138,6 +146,42 @@ export function HudOverlay({
                 </strong>
               </span>
 
+              {possessed.alive && possessed.camouflaged && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#9be9a8', fontWeight: 700 }}>
+                    Camouflaged
+                  </span>
+                </>
+              )}
+
+              {possessed.alive && possessed.sleeping && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#8ecae6', fontWeight: 700 }}>
+                    Sleeping (+HP)
+                  </span>
+                </>
+              )}
+
+              {possessed.alive && possessed.courtshipActive && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#ff9ad2', fontWeight: 700 }}>
+                    ♥ {possessed.courtshipLabel}
+                  </span>
+                </>
+              )}
+
+              {possessed.alive && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#9fb3c8', fontSize: '11px' }}>
+                    [E] Court · [B] Den
+                  </span>
+                </>
+              )}
+
               {!possessed.alive && (
                 <>
                   <span className="pill-sep" />
@@ -166,11 +210,31 @@ export function HudOverlay({
                   className="dot"
                   style={{ background: possessed.nearbyAnimal.badgeColor }}
                 />
-                <strong>{possessed.nearbyAnimal.name}</strong>
+                <strong>
+                  {possessed.nearbyAnimal.name}{' '}
+                  <span
+                    style={{
+                      color:
+                        possessed.nearbyAnimal.sex === 'male'
+                          ? '#67c8ff'
+                          : '#ff9ad2',
+                    }}
+                  >
+                    {possessed.nearbyAnimal.sex === 'male' ? '♂' : '♀'}
+                  </span>
+                </strong>
                 <span>
                   · G{possessed.nearbyAnimal.generation} ·{' '}
                   {possessed.nearbyAnimal.distance}m
                 </span>
+                {possessed.nearbyAnimal.canMateWith && (
+                  <>
+                    <span className="pill-sep" />
+                    <span style={{ color: '#ff9ad2', fontWeight: 700 }}>
+                      ♥ [E] {possessed.courtshipLabel} ({possessed.nearbyAnimal.attraction}%)
+                    </span>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -181,7 +245,16 @@ export function HudOverlay({
                 className="dot"
                 style={{ background: hovered.badgeColor }}
               />
-              <strong>{hovered.name}</strong>
+              <strong>
+                {hovered.name}{' '}
+                <span
+                  style={{
+                    color: hovered.sex === 'male' ? '#67c8ff' : '#ff9ad2',
+                  }}
+                >
+                  {hovered.sex === 'male' ? '♂' : '♀'}
+                </span>
+              </strong>
               <span>
                 ({hovered.type === 'herbivore' ? 'Herbivore' : 'Carnivore'}) · G
                 {hovered.generation} · HP {Math.round(hovered.health)}/

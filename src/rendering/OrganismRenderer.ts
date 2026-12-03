@@ -3,7 +3,7 @@ import {
   SPECIES_PROFILES,
   type SpeciesKind,
 } from '../entities/SpeciesCatalog';
-import type { CreatureEntity } from '../types/organism';
+import type { CreatureEntity, CreatureSex } from '../types/organism';
 
 interface CreatureRig {
   root: THREE.Group;
@@ -12,6 +12,12 @@ interface CreatureRig {
   healthBar: THREE.Group;
   healthFill: THREE.Mesh;
   nameSprite: THREE.Sprite;
+  sleepSprite: THREE.Sprite;
+  bodyMeshes: THREE.Mesh[];
+  accentMeshes: THREE.Mesh[];
+  speciesKind: SpeciesKind;
+  coatHueShift: number;
+  isCamouflaged: boolean;
 }
 
 /**
@@ -28,7 +34,12 @@ export class OrganismRenderer {
   private readonly sharedMaterials: THREE.Material[] = [];
   private readonly speciesMaterials = new Map<
     string,
-    { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial }
+    {
+      body: THREE.MeshStandardMaterial;
+      accent: THREE.MeshStandardMaterial;
+      camoBody: THREE.MeshStandardMaterial;
+      camoAccent: THREE.MeshStandardMaterial;
+    }
   >();
   private readonly nameLabelMaterials = new Map<
     SpeciesKind,
@@ -73,6 +84,7 @@ export class OrganismRenderer {
   private readonly healthRedMat: THREE.MeshBasicMaterial;
   private readonly activePreyIds = new Set<number>();
   private readonly invQuat = new THREE.Quaternion();
+  private readonly sleepLabelMat: THREE.SpriteMaterial;
 
   constructor() {
     // Organic sculpted herbivore geometries (rounded torso, tapered limbs, neck & muzzle)
@@ -208,6 +220,32 @@ export class OrganismRenderer {
       this.healthAmberMat,
       this.healthRedMat
     );
+
+    // Floating Zzz sleep bubble sprite material
+    const zCanvas = document.createElement('canvas');
+    zCanvas.width = 128;
+    zCanvas.height = 64;
+    const zCtx = zCanvas.getContext('2d');
+    if (zCtx) {
+      zCtx.clearRect(0, 0, 128, 64);
+      zCtx.font = 'bold 34px Inter, Segoe UI, sans-serif';
+      zCtx.textAlign = 'center';
+      zCtx.textBaseline = 'middle';
+      zCtx.strokeStyle = 'rgba(10, 18, 28, 0.9)';
+      zCtx.lineWidth = 5;
+      zCtx.strokeText('Zzz', 64, 34);
+      zCtx.fillStyle = '#9ad8ff';
+      zCtx.fillText('Zzz', 64, 34);
+    }
+    const zTex = new THREE.CanvasTexture(zCanvas);
+    zTex.needsUpdate = true;
+    this.nameLabelTextures.push(zTex);
+    this.sleepLabelMat = new THREE.SpriteMaterial({
+      map: zTex,
+      transparent: true,
+      depthTest: true,
+    });
+    this.sharedMaterials.push(this.sleepLabelMat);
   }
 
   clearRigs(): void {
@@ -275,7 +313,11 @@ export class OrganismRenderer {
       if (!rig) {
         rig =
           c.type === 'herbivore'
-            ? this.createHerbivoreRig(c.speciesKind, c.genome.coatHueShift)
+            ? this.createHerbivoreRig(
+                c.speciesKind,
+                c.genome.coatHueShift,
+                c.sex
+              )
             : this.createCarnivoreRig(c.speciesKind, c.genome.coatHueShift);
         rig.root.traverse((obj) => {
           obj.userData.creatureId = c.id;
@@ -302,9 +344,19 @@ export class OrganismRenderer {
       let pitch = 0;
       let roll = 0;
       let stretchZ = 1;
+      let stretchY = 1;
       let legSwingScale = 1;
+      let sleeping = false;
 
-      if (c.dashTimer > 0) {
+      if (c.state === 'sleep') {
+        // Curled up sleeping posture with gentle breathing
+        sleeping = true;
+        jumpArc = -0.34;
+        roll = 0.22;
+        stretchY = 0.92 + Math.sin(c.age * 2.4) * 0.035;
+        stretchZ = 0.96;
+        legSwingScale = 0;
+      } else if (c.dashTimer > 0) {
         if (c.type === 'carnivore') {
           // Fox-style high pounce jump arc with upward takeoff -> nose-dive landing
           const progress = Math.max(0, Math.min(1, 1 - c.dashTimer / 0.68));
@@ -318,6 +370,33 @@ export class OrganismRenderer {
           pitch = 0.14;
           stretchZ = 1.1;
           legSwingScale = 1.25;
+        }
+      } else if (c.camouflaged) {
+        // Hunter crouched low & hidden inside tall grass
+        jumpArc = -0.25;
+        pitch = 0.12;
+        stretchZ = 1.06;
+        legSwingScale = 0.72;
+      } else if (c.courtshipTimer > 0) {
+        // Authentic IRL courtship display animations per species
+        const kind = SPECIES_PROFILES[c.speciesKind].courtshipKind;
+        const t = c.age * 1.4 + c.id;
+        if (kind === 'prance_display' || kind === 'horn_strut') {
+          jumpArc = Math.abs(Math.sin(t * 7.2)) * 0.26;
+          pitch = -0.22 + Math.sin(t * 7.2) * 0.1;
+          legSwingScale = 1.1;
+        } else if (
+          kind === 'bugle_rut' ||
+          kind === 'howl_playbow' ||
+          kind === 'yowl_scrape'
+        ) {
+          const wave = Math.sin(t * 5.0);
+          pitch = wave > 0 ? -0.32 : 0.24;
+          jumpArc = wave > 0 ? 0.08 : -0.08;
+        } else {
+          roll = Math.sin(t * 6.4) * 0.22;
+          pitch = Math.sin(t * 12.8) * 0.08;
+          stretchZ = 1.05;
         }
       } else if (c.injuredTimer > 0) {
         // Wounded slow limp wobble
@@ -333,23 +412,50 @@ export class OrganismRenderer {
         pitch = 0.08;
       }
 
-      rig.bodyGroup.position.y = bob + jumpArc;
+      // Swap translucent tall-grass camouflage materials when stealth toggles
+      if (rig.isCamouflaged !== c.camouflaged) {
+        rig.isCamouflaged = c.camouflaged;
+        const mats = this.getSpeciesMaterials(
+          rig.speciesKind,
+          rig.coatHueShift
+        );
+        const targetBody = c.camouflaged ? mats.camoBody : mats.body;
+        const targetAccent = c.camouflaged ? mats.camoAccent : mats.accent;
+        for (let m = 0; m < rig.bodyMeshes.length; m++) {
+          rig.bodyMeshes[m].material = targetBody;
+        }
+        for (let m = 0; m < rig.accentMeshes.length; m++) {
+          rig.accentMeshes[m].material = targetAccent;
+        }
+      }
+
+      rig.bodyGroup.position.y = (sleeping ? 0 : bob) + jumpArc;
       rig.bodyGroup.rotation.x = pitch;
       rig.bodyGroup.rotation.z = roll;
-      rig.bodyGroup.scale.set(1, 1, stretchZ);
-      rig.legs[0].rotation.x = swing * legSwingScale;
-      rig.legs[1].rotation.x = -swing * legSwingScale;
-      rig.legs[2].rotation.x = -swing * legSwingScale;
-      rig.legs[3].rotation.x = swing * legSwingScale;
+      rig.bodyGroup.scale.set(1, stretchY, stretchZ);
+      rig.sleepSprite.visible = sleeping;
+      if (sleeping) {
+        rig.sleepSprite.position.set(0, 1.55 + Math.sin(c.age * 2.2) * 0.14, 0.25);
+        rig.legs[0].rotation.x = -1.15;
+        rig.legs[1].rotation.x = -1.15;
+        rig.legs[2].rotation.x = 1.15;
+        rig.legs[3].rotation.x = 1.15;
+      } else {
+        rig.legs[0].rotation.x = swing * legSwingScale;
+        rig.legs[1].rotation.x = -swing * legSwingScale;
+        rig.legs[2].rotation.x = -swing * legSwingScale;
+        rig.legs[3].rotation.x = swing * legSwingScale;
+      }
 
-      // Show health bar ONLY during active hunting / combat
+      // Show health bar ONLY during active hunting / combat (hidden while camouflaged in tall grass)
       let showHealth = false;
       if (c.type === 'carnivore') {
         if (!c.playerControlled) {
           showHealth =
-            c.state === 'hunt' ||
-            this.activePreyIds.has(c.id) ||
-            c.injuredTimer > 0;
+            !c.camouflaged &&
+            (c.state === 'hunt' ||
+              this.activePreyIds.has(c.id) ||
+              c.injuredTimer > 0);
         } else {
           showHealth =
             c.biteCooldown > 0 ||
@@ -487,6 +593,15 @@ export class OrganismRenderer {
     return sprite;
   }
 
+  private createSleepSprite(): THREE.Sprite {
+    const sprite = new THREE.Sprite(this.sleepLabelMat);
+    sprite.position.set(0, 1.55, 0.25);
+    sprite.scale.set(1.25, 0.62, 1);
+    sprite.visible = false;
+    sprite.raycast = () => {};
+    return sprite;
+  }
+
   private createHealthBar(): { healthBar: THREE.Group; healthFill: THREE.Mesh } {
     const healthBar = new THREE.Group();
     healthBar.position.set(0, 1.95, 0);
@@ -503,7 +618,12 @@ export class OrganismRenderer {
   private getSpeciesMaterials(
     speciesKind: SpeciesKind,
     coatHueShift: number
-  ): { body: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial } {
+  ): {
+    body: THREE.MeshStandardMaterial;
+    accent: THREE.MeshStandardMaterial;
+    camoBody: THREE.MeshStandardMaterial;
+    camoAccent: THREE.MeshStandardMaterial;
+  } {
     const hueBucket = Math.max(-3, Math.min(3, Math.round(coatHueShift * 20)));
     const key = `${speciesKind}:${hueBucket}`;
     const existing = this.speciesMaterials.get(key);
@@ -516,23 +636,43 @@ export class OrganismRenderer {
     const accentColor = new THREE.Color(profile.accentColor);
     accentColor.offsetHSL(hueBucket * 0.008, 0, hueBucket * 0.01);
 
+    const roughness = profile.trophic === 'herbivore' ? 0.78 : 0.7;
+    const accentRoughness = profile.trophic === 'herbivore' ? 0.8 : 0.75;
+
     const body = new THREE.MeshStandardMaterial({
       color: bodyColor,
-      roughness: profile.trophic === 'herbivore' ? 0.78 : 0.7,
+      roughness,
     });
     const accent = new THREE.MeshStandardMaterial({
       color: accentColor,
-      roughness: profile.trophic === 'herbivore' ? 0.8 : 0.75,
+      roughness: accentRoughness,
     });
-    this.sharedMaterials.push(body, accent);
-    const pair = { body, accent };
+
+    // Grass-blended translucent camouflage material for tall grass stealth
+    const grassTint = new THREE.Color(0x557a3c);
+    const camoBody = new THREE.MeshStandardMaterial({
+      color: bodyColor.clone().lerp(grassTint, 0.55),
+      roughness: 0.88,
+      transparent: true,
+      opacity: 0.54,
+    });
+    const camoAccent = new THREE.MeshStandardMaterial({
+      color: accentColor.clone().lerp(grassTint, 0.5),
+      roughness: 0.88,
+      transparent: true,
+      opacity: 0.54,
+    });
+
+    this.sharedMaterials.push(body, accent, camoBody, camoAccent);
+    const pair = { body, accent, camoBody, camoAccent };
     this.speciesMaterials.set(key, pair);
     return pair;
   }
 
   private createHerbivoreRig(
     speciesKind: SpeciesKind,
-    coatHueShift: number
+    coatHueShift: number,
+    sex: CreatureSex
   ): CreatureRig {
     const { body: bodyMat, accent: accentMat } = this.getSpeciesMaterials(
       speciesKind,
@@ -609,13 +749,16 @@ export class OrganismRenderer {
     tail.rotation.x = -0.55;
     bodyGroup.add(tail);
 
+    const hornScale = sex === 'male' ? 1.18 : 0.62;
     if (speciesKind === 'meadow_gazelle') {
       for (const side of [-1, 1]) {
         const h1 = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
         h1.position.set(side * 0.08, headY + 0.14, headZ - 0.05);
+        h1.scale.setScalar(hornScale);
         h1.rotation.set(-0.42, 0, -side * 0.22);
         const h2 = new THREE.Mesh(this.herbHornTipGeom, this.hornMat);
         h2.position.set(side * 0.14, headY + 0.41, headZ - 0.19);
+        h2.scale.setScalar(hornScale);
         h2.rotation.set(0.28, 0, side * 0.14);
         bodyGroup.add(h1, h2);
       }
@@ -623,11 +766,11 @@ export class OrganismRenderer {
       for (const side of [-1, 1]) {
         const spear = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
         spear.position.set(side * 0.075, headY + 0.16, headZ - 0.04);
-        spear.scale.set(0.9, 1.75, 0.9);
+        spear.scale.set(0.9 * hornScale, 1.75 * hornScale, 0.9 * hornScale);
         spear.rotation.set(-0.62, 0, -side * 0.08);
         bodyGroup.add(spear);
       }
-    } else if (speciesKind === 'frost_elk') {
+    } else if (speciesKind === 'frost_elk' && sex === 'male') {
       for (const side of [-1, 1]) {
         const beam = new THREE.Mesh(this.herbHornBaseGeom, this.hornMat);
         beam.position.set(side * 0.1, headY + 0.15, headZ - 0.06);
@@ -668,9 +811,32 @@ export class OrganismRenderer {
 
     const { healthBar, healthFill } = this.createHealthBar();
     const nameSprite = this.createNameSprite(speciesKind);
-    root.add(healthBar, nameSprite);
+    const sleepSprite = this.createSleepSprite();
+    root.add(healthBar, nameSprite, sleepSprite);
 
-    return { root, bodyGroup, legs, healthBar, healthFill, nameSprite };
+    const bodyMeshes: THREE.Mesh[] = [];
+    const accentMeshes: THREE.Mesh[] = [];
+    bodyGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.material === bodyMat) bodyMeshes.push(obj);
+        else if (obj.material === accentMat) accentMeshes.push(obj);
+      }
+    });
+
+    return {
+      root,
+      bodyGroup,
+      legs,
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      bodyMeshes,
+      accentMeshes,
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
   }
 
   private createCarnivoreRig(
@@ -810,9 +976,32 @@ export class OrganismRenderer {
 
     const { healthBar, healthFill } = this.createHealthBar();
     const nameSprite = this.createNameSprite(speciesKind);
-    root.add(healthBar, nameSprite);
+    const sleepSprite = this.createSleepSprite();
+    root.add(healthBar, nameSprite, sleepSprite);
 
-    return { root, bodyGroup, legs, healthBar, healthFill, nameSprite };
+    const bodyMeshes: THREE.Mesh[] = [];
+    const accentMeshes: THREE.Mesh[] = [];
+    bodyGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.material === bodyMat) bodyMeshes.push(obj);
+        else if (obj.material === accentMat) accentMeshes.push(obj);
+      }
+    });
+
+    return {
+      root,
+      bodyGroup,
+      legs,
+      healthBar,
+      healthFill,
+      nameSprite,
+      sleepSprite,
+      bodyMeshes,
+      accentMeshes,
+      speciesKind,
+      coatHueShift,
+      isCamouflaged: false,
+    };
   }
 
   dispose(): void {

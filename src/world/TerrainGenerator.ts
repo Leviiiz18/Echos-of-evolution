@@ -50,16 +50,18 @@ export class TerrainGenerator {
   getRawClimateAt(x: number, z: number): ClimateSample {
     const sx = x + this.offsetX;
     const sz = z + this.offsetZ;
-    const tempRaw = this.fbm(sx * 0.0088 + 137.4, sz * 0.0088 - 89.2, 3);
-    const moistRaw = this.fbm(sx * 0.0092 - 211.7, sz * 0.0092 + 164.5, 3);
+    // Broad continental climate noise so biomes span large, natural regions
+    const tempRaw = this.fbm(sx * 0.0022 + 137.4, sz * 0.0022 - 89.2, 3);
+    const moistRaw = this.fbm(sx * 0.0024 - 211.7, sz * 0.0024 + 164.5, 3);
 
-    // Regional biome contrast waves so meadows, forests, lakes, and deserts coexist in view
+    // Gentle latitudinal / planetary climate gradient so cold tundra borders taiga/alpine,
+    // temperate biomes sit in the middle, and savanna/desert form warm regions
     const waveTemp =
-      Math.sin(x * 0.0115 + this.offsetX * 0.01) * 0.24 +
-      Math.cos(z * 0.0085 - this.offsetZ * 0.01) * 0.12;
+      Math.sin(x * 0.0026 + this.offsetX * 0.004) * 0.22 +
+      Math.cos(z * 0.0021 - this.offsetZ * 0.004) * 0.14;
     const waveMoist =
-      Math.cos(z * 0.0115 + this.offsetZ * 0.01) * 0.24 -
-      Math.sin(x * 0.0085 + this.offsetX * 0.01) * 0.12;
+      Math.cos(z * 0.0025 + this.offsetZ * 0.004) * 0.2 +
+      Math.sin(x * 0.002 + this.offsetX * 0.004) * 0.12;
 
     const temperature = clamp01((tempRaw - 0.28) / 0.44 + this.tempBias + waveTemp);
     const moisture = clamp01((moistRaw - 0.28) / 0.44 + this.moistBias + waveMoist);
@@ -158,7 +160,9 @@ export class TerrainGenerator {
       id,
       climate.temperature,
       timeOfDay,
-      weather
+      weather,
+      climate.moisture,
+      heightRatio
     );
     return {
       id,

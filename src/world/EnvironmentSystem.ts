@@ -3,6 +3,7 @@ import type {
   GrassProp,
   PlantEntity,
   RockProp,
+  SleepSite,
   TreeObstacle,
 } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
@@ -16,9 +17,11 @@ export interface ChunkProps {
   trees: TreeObstacle[];
   rocks: RockProp[];
   grass: GrassProp[];
+  tallGrassPoints: { x: number; z: number }[];
 }
 
 export const MAX_PLANTS_CAPACITY = 800;
+export const MAX_SLEEP_SITES = 40;
 const MAX_CACHED_CHUNKS = 180;
 
 function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
@@ -34,9 +37,11 @@ function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
 export class EnvironmentSystem {
   readonly ecosystemTrees: TreeObstacle[] = [];
   readonly plants: PlantEntity[] = [];
+  readonly sleepSites: SleepSite[] = [];
 
   private readonly chunkCache = new Map<string, ChunkProps>();
   private nextPlantId = 1;
+  private nextSleepSiteId = 1;
 
   clearCache(): void {
     this.chunkCache.clear();
@@ -68,6 +73,7 @@ export class EnvironmentSystem {
     const trees: TreeObstacle[] = [];
     const rocks: RockProp[] = [];
     const grass: GrassProp[] = [];
+    const tallGrassPoints: { x: number; z: number }[] = [];
 
     // 1. Trees / Cacti (fixed candidate budget so sparse habitats stay genuinely open)
     let treeLocalId = 1;
@@ -142,7 +148,8 @@ export class EnvironmentSystem {
       });
     }
 
-    // 3. Grass tufts (fixed candidate budget)
+    // 3. Short & Tall grass tufts (tall grass forms natural ambush thickets)
+    const seedPhase = (terrain.seed % 997) * 0.017;
     for (let slot = 0; slot < config.grassPerChunk; slot++) {
       const x = baseX + rng.range(0.5, config.chunkSize - 0.5);
       const z = baseZ + rng.range(0.5, config.chunkSize - 0.5);
@@ -156,18 +163,48 @@ export class EnvironmentSystem {
       const acceptProb = Math.min(1, def.grassDensity / 1.45);
       if (rng.next() > acceptProb) continue;
 
+      // Coherent tall-grass thicket field so tall & short grass patches sit much closer together
+      const thicketWave =
+        Math.sin(x * 0.088 + z * 0.052 + seedPhase) *
+          Math.cos(z * 0.082 - x * 0.048 - seedPhase) +
+        Math.sin((x - z) * 0.045 + seedPhase) * 0.45;
+      const tallAllowed =
+        biome !== 'desert' && biome !== 'tundra' && biome !== 'alpine';
+      const tallBias =
+        biome === 'savanna' || biome === 'rainforest'
+          ? 0.08
+          : biome === 'temperate_meadow' || biome === 'temperate_forest'
+            ? 0.14
+            : 0.28;
+      const isTall = tallAllowed && thicketWave > tallBias && rng.next() < 0.78;
+      const inPatch = isTall || thicketWave > -0.34;
+      if (!inPatch && rng.next() > 0.35) continue;
+
+      if (isTall) {
+        tallGrassPoints.push({ x, z });
+      }
+
       grass.push({
         x,
         y,
         z,
-        scale: rng.range(0.72, 1.42),
+        scale: isTall ? rng.range(1.15, 1.65) : rng.range(0.65, 1.12),
         rotationY: rng.range(0, Math.PI * 2),
-        tint: rng.range(0.84, 1.18),
+        tint: rng.range(0.8, 1.2),
         biome,
+        isTall,
       });
     }
 
-    const entry: ChunkProps = { key, cx, cz, trees, rocks, grass };
+    const entry: ChunkProps = {
+      key,
+      cx,
+      cz,
+      trees,
+      rocks,
+      grass,
+      tallGrassPoints,
+    };
     this.chunkCache.set(key, entry);
 
     if (this.chunkCache.size > MAX_CACHED_CHUNKS) {
@@ -192,6 +229,7 @@ export class EnvironmentSystem {
     this.clearCache();
     this.ecosystemTrees.length = 0;
     this.plants.length = 0;
+    this.sleepSites.length = 0;
     this.nextPlantId = 1;
 
     const ecoRadius = terrain.ecosystemRadius;
@@ -242,6 +280,67 @@ export class EnvironmentSystem {
         biome,
       });
     }
+
+    // Populate initial sheltered sleeping groves and dens across the valley
+    let sleepAttempts = 0;
+    this.nextSleepSiteId = 1;
+    while (this.sleepSites.length < 18 && sleepAttempts < 260) {
+      sleepAttempts++;
+      const angle = rng.range(0, Math.PI * 2);
+      const r = Math.sqrt(rng.next()) * ecoRadius * 0.88;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const slope = terrain.getSlopeAt(x, z);
+      if (slope > 0.24) continue;
+      const y = terrain.getHeightAt(x, z);
+      if (y < WATER_LEVEL + 0.55) continue;
+      if (this.tooCloseToList(this.ecosystemTrees, x, z, 3.2)) continue;
+      if (this.tooCloseToList(this.sleepSites, x, z, 34)) continue;
+
+      const biome = terrain.getBiomeAt(x, z, y);
+      const kind: 'grove' | 'den' =
+        biome === 'taiga' ||
+        biome === 'tundra' ||
+        biome === 'alpine' ||
+        biome === 'desert'
+          ? 'den'
+          : 'grove';
+
+      this.sleepSites.push({
+        id: this.nextSleepSiteId++,
+        x,
+        y,
+        z,
+        radius: 4.5,
+        biome,
+        kind,
+      });
+    }
+  }
+
+  /**
+   * Returns true if world (x, z) is nestled inside a tall-grass patch where
+   * hunters can crouch and camouflage.
+   */
+  isInTallGrass(
+    terrain: TerrainGenerator,
+    config: SimConfig,
+    x: number,
+    z: number
+  ): boolean {
+    const cx = Math.floor(x / config.chunkSize);
+    const cz = Math.floor(z / config.chunkSize);
+    const props = this.getChunkProps(terrain, config, cx, cz);
+    const pts = props.tallGrassPoints;
+    const hideRadiusSq = 3.0 * 3.0;
+    for (let i = 0; i < pts.length; i++) {
+      const dx = pts[i].x - x;
+      const dz = pts[i].z - z;
+      if (dx * dx + dz * dz <= hideRadiusSq) {
+        return true;
+      }
+    }
+    return false;
   }
 
   update(dt: number, weatherRegrowMultiplier = 1): number {
@@ -291,6 +390,37 @@ export class EnvironmentSystem {
     };
     this.plants.push(plant);
     return plant;
+  }
+
+  /**
+   * Creates a new sleeping den or sheltered grove at (x, z) when animals sleep
+   * away from existing dens or the player digs a den. Returns null if underwater,
+   * too close to an existing site, or at capacity.
+   */
+  addSleepSiteAt(
+    x: number,
+    z: number,
+    terrain: TerrainGenerator,
+    kind: 'grove' | 'den' = 'den',
+    minSpacing = 28
+  ): SleepSite | null {
+    if (this.sleepSites.length >= MAX_SLEEP_SITES) return null;
+    const y = terrain.getHeightAt(x, z);
+    if (y < WATER_LEVEL + 0.45) return null;
+    if (this.tooCloseToList(this.sleepSites, x, z, minSpacing)) return null;
+
+    const biome = terrain.getBiomeAt(x, z, y);
+    const site: SleepSite = {
+      id: this.nextSleepSiteId++,
+      x,
+      y,
+      z,
+      radius: 4.6,
+      biome,
+      kind,
+    };
+    this.sleepSites.push(site);
+    return site;
   }
 
   private tooCloseToList(

@@ -40,6 +40,9 @@ export class MetabolismSystem {
       if (c.reproCooldown > 0) {
         c.reproCooldown = Math.max(0, c.reproCooldown - dt);
       }
+      if (c.regenDelayTimer > 0) {
+        c.regenDelayTimer = Math.max(0, c.regenDelayTimer - dt);
+      }
 
       if (c.maturityAge > 0 && c.age < c.maturityAge) {
         c.growthScale = 0.58 + 0.42 * Math.min(1, c.age / c.maturityAge);
@@ -56,7 +59,22 @@ export class MetabolismSystem {
         continue;
       }
 
-      c.hunger = Math.min(100, c.hunger + c.hungerRate * dt);
+      const isSleeping = c.state === 'sleep';
+      c.hunger = Math.min(
+        100,
+        c.hunger + c.hungerRate * (isSleeping ? 0.45 : 1.0) * dt
+      );
+
+      // Post-damage delayed health regeneration (significantly faster while sleeping)
+      if (
+        c.health < c.maxHealth &&
+        c.regenDelayTimer <= 0 &&
+        c.energy > c.maxEnergy * 0.25 &&
+        c.hunger < 85
+      ) {
+        const regenRate = isSleeping ? 6.5 : 2.4;
+        c.health = Math.min(c.maxHealth, c.health + regenRate * dt);
+      }
 
       const speedRatio = c.maxSpeed > 0 ? c.speed / c.maxSpeed : 0;
 
@@ -96,10 +114,15 @@ export class MetabolismSystem {
       const envBasalMult = coldMult * stormPressure * ageMult;
       const envMoveMult = heatMult * stormPressure;
 
-      const drain =
-        (c.basalDrain * envBasalMult + c.moveDrain * speedRatio * envMoveMult) *
-        dt;
-      c.energy = Math.max(0, c.energy - drain);
+      if (isSleeping && c.hunger < 80) {
+        // Deep sleep gently restores energy while conserving basal drain
+        c.energy = Math.min(c.maxEnergy * 0.88, Math.max(c.energy, c.energy + 1.4 * dt));
+      } else {
+        const drain =
+          (c.basalDrain * envBasalMult + c.moveDrain * speedRatio * envMoveMult) *
+          dt;
+        c.energy = Math.max(0, c.energy - drain);
+      }
       c.fitness = c.offspringCount * 12 + c.age * 0.12;
 
       if (c.energy <= 0) {

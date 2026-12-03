@@ -4,6 +4,18 @@ import type { BiomeId } from './world';
 
 export type OrganismType = 'plant' | 'herbivore' | 'carnivore';
 
+export type CreatureSex = 'male' | 'female';
+
+export type CourtshipKind =
+  | 'prance_display'
+  | 'bugle_rut'
+  | 'whistle_trail'
+  | 'horn_strut'
+  | 'howl_playbow'
+  | 'yowl_scrape'
+  | 'call_roll'
+  | 'duet_trot';
+
 export type EscapeStyle =
   | 'swift_dash'
   | 'zigzag_sprint'
@@ -19,6 +31,7 @@ export type BehaviorState =
   | 'flee'
   | 'hunt'
   | 'mate'
+  | 'sleep'
   | 'rest';
 
 export interface SpatialItem {
@@ -72,9 +85,17 @@ export interface CreatureEntity extends SpatialItem {
   hasteCooldown: number;
   recoveryTimer: number;
   injuredTimer: number;
+  regenDelayTimer: number;
   biteCooldown: number;
   grazingProgress: number;
   grazingPlantId: number | null;
+  camouflaged: boolean;
+  sleepSiteId: number | null;
+  sleepTimer: number;
+  sex: CreatureSex;
+  courtshipTimer: number;
+  courtshipCooldown: number;
+  attractionProgress: number;
   packId: number;
   territoryX: number;
   territoryZ: number;
@@ -132,4 +153,12 @@ export interface GrassProp {
   rotationY: number;
   tint: number;
   biome: BiomeId;
+  isTall: boolean;
+}
+
+export interface SleepSite extends SpatialItem {
+  y: number;
+  radius: number;
+  biome: BiomeId;
+  kind: 'grove' | 'den';
 }

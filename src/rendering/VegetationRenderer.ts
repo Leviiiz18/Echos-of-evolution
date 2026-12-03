@@ -1,43 +1,120 @@
 import * as THREE from 'three';
-import type { PlantEntity } from '../types/organism';
+import type { PlantEntity, SleepSite } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
 import { BIOME_DEFINITIONS } from '../world/BiomeSystem';
 import {
   MAX_PLANTS_CAPACITY,
+  MAX_SLEEP_SITES,
   type EnvironmentSystem,
 } from '../world/EnvironmentSystem';
 import type { TerrainGenerator } from '../world/TerrainGenerator';
 import type { AtmosphereModifiers } from '../world/WeatherSystem';
 import { applyWindSway, createWindUniforms } from './WindShader';
 
-/**
- * Renders streamed chunk trees (conifers, broadleafs, savannas acacias,
- * and desert cacti), rocks, and grass tufts using fixed-capacity InstancedMesh
- * batches with per-instance biome coloring, plus regenerating edible plants.
- */
-function createGrassClusterGeometry(): THREE.BufferGeometry {
+function createGrassBladeTexture(isTall: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 64, 128);
+    // Draw a crisp multi-veined grass blade silhouette from bottom (y=128) to tip (y=0)
+    const grad = ctx.createLinearGradient(0, 128, 0, 0);
+    grad.addColorStop(0, isTall ? '#26441c' : '#2e5222');
+    grad.addColorStop(0.45, isTall ? '#649e3a' : '#73b046');
+    grad.addColorStop(0.85, isTall ? '#b5d66b' : '#aed466');
+    grad.addColorStop(1, '#e4f09a');
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(8, 128);
+    ctx.quadraticCurveTo(12, 62, 32, 2);
+    ctx.quadraticCurveTo(52, 62, 56, 128);
+    ctx.closePath();
+    ctx.fill();
+
+    // Central leaf vein & subtle longitudinal ribs
+    ctx.strokeStyle = 'rgba(255, 255, 210, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(32, 126);
+    ctx.lineTo(32, 10);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(20, 45, 15, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(22, 126);
+    ctx.quadraticCurveTo(24, 70, 30, 18);
+    ctx.moveTo(42, 126);
+    ctx.quadraticCurveTo(40, 70, 34, 18);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createFoliageTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#c8d6be';
+    ctx.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 42; i++) {
+      const x = ((i * 37) % 64);
+      const y = ((i * 53) % 64);
+      const r = 4 + (i % 5);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(40,70,30,0.22)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createGrassClusterGeometry(isTall: boolean): THREE.BufferGeometry {
   const positions: number[] = [];
-  const blades = [
-    { angle: 0.1, height: 0.72, tilt: 0.22, width: 0.135, offset: 0.05 },
-    { angle: 1.35, height: 0.58, tilt: 0.18, width: 0.12, offset: 0.06 },
-    { angle: 2.6, height: 0.68, tilt: 0.2, width: 0.13, offset: 0.055 },
-    { angle: 3.9, height: 0.54, tilt: 0.17, width: 0.115, offset: 0.05 },
-    { angle: 5.1, height: 0.64, tilt: 0.21, width: 0.125, offset: 0.06 },
-  ];
+  const uvs: number[] = [];
+  const blades = isTall
+    ? [
+        { angle: 0.0, height: 1.48, tilt: 0.42, width: 0.22, offset: 0.08 },
+        { angle: 0.9, height: 1.24, tilt: 0.36, width: 0.19, offset: 0.1 },
+        { angle: 1.8, height: 1.42, tilt: 0.44, width: 0.21, offset: 0.09 },
+        { angle: 2.7, height: 1.18, tilt: 0.32, width: 0.18, offset: 0.11 },
+        { angle: 3.6, height: 1.52, tilt: 0.48, width: 0.22, offset: 0.07 },
+        { angle: 4.5, height: 1.3, tilt: 0.38, width: 0.19, offset: 0.1 },
+        { angle: 5.4, height: 1.36, tilt: 0.4, width: 0.2, offset: 0.09 },
+      ]
+    : [
+        { angle: 0.1, height: 0.48, tilt: 0.18, width: 0.14, offset: 0.045 },
+        { angle: 1.35, height: 0.38, tilt: 0.15, width: 0.125, offset: 0.055 },
+        { angle: 2.6, height: 0.45, tilt: 0.17, width: 0.135, offset: 0.05 },
+        { angle: 3.9, height: 0.36, tilt: 0.14, width: 0.12, offset: 0.045 },
+        { angle: 5.1, height: 0.43, tilt: 0.17, width: 0.13, offset: 0.055 },
+      ];
 
   for (const b of blades) {
     const cos = Math.cos(b.angle);
     const sin = Math.sin(b.angle);
-    // Blade tangent (width axis) & radial outward tilt vector
     const tx = -sin;
     const tz = cos;
     const ox = cos * b.offset;
     const oz = sin * b.offset;
 
     const hw0 = b.width * 0.5;
-    const hw1 = b.width * 0.3;
-    const midY = b.height * 0.48;
-    const midTilt = b.tilt * 0.36;
+    const hw1 = b.width * 0.36;
+    const midY = b.height * 0.5;
+    const midTilt = b.tilt * 0.34;
 
     const bLx = ox - tx * hw0;
     const bLz = oz - tz * hw0;
@@ -52,46 +129,62 @@ function createGrassClusterGeometry(): THREE.BufferGeometry {
     const tipX = ox + cos * b.tilt;
     const tipZ = oz + sin * b.tilt;
 
-    // Lower quad (2 tris)
+    // Lower quad with UVs (v: 0 -> 0.5)
     positions.push(bLx, 0, bLz, bRx, 0, bRz, mRx, midY, mRz);
+    uvs.push(0, 0, 1, 0, 1, 0.5);
     positions.push(bLx, 0, bLz, mRx, midY, mRz, mLx, midY, mLz);
-    // Upper tapered tip (1 tri)
+    uvs.push(0, 0, 1, 0.5, 0, 0.5);
+
+    // Upper tapered quad/tip with UVs (v: 0.5 -> 1.0)
     positions.push(mLx, midY, mLz, mRx, midY, mRz, tipX, b.height, tipZ);
+    uvs.push(0, 0.5, 1, 0.5, 0.5, 1);
   }
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.computeVertexNormals();
   return geom;
 }
 
+/**
+ * Renders streamed chunk trees (conifers, broadleafs, savanna acacias,
+ * desert cacti), rocks, textured short & tall grass, sleeping sites,
+ * and regenerating edible berry bushes.
+ */
 export class VegetationRenderer {
   readonly group = new THREE.Group();
 
-  // Conifer pines (taiga, tundra, alpine)
   private coniferTrunkMesh: THREE.InstancedMesh | null = null;
   private coniferLowMesh: THREE.InstancedMesh | null = null;
   private coniferHighMesh: THREE.InstancedMesh | null = null;
   private coniferTopMesh: THREE.InstancedMesh | null = null;
 
-  // Broadleaf & acacia trees (meadow, temperate forest, rainforest, savanna)
   private broadTrunkMesh: THREE.InstancedMesh | null = null;
   private broadLowMesh: THREE.InstancedMesh | null = null;
   private broadHighMesh: THREE.InstancedMesh | null = null;
 
-  // Desert cacti
   private cactusStemMesh: THREE.InstancedMesh | null = null;
   private cactusArmLMesh: THREE.InstancedMesh | null = null;
   private cactusArmRMesh: THREE.InstancedMesh | null = null;
 
   private rockMesh: THREE.InstancedMesh | null = null;
-  private grassMesh: THREE.InstancedMesh | null = null;
+  private shortGrassMesh: THREE.InstancedMesh | null = null;
+  private tallGrassMesh: THREE.InstancedMesh | null = null;
   private plantLeafMesh: THREE.InstancedMesh | null = null;
   private plantBerryMesh: THREE.InstancedMesh | null = null;
+  private sleepBedMesh: THREE.InstancedMesh | null = null;
+  private sleepRimMesh: THREE.InstancedMesh | null = null;
+  private sleepRoofMesh: THREE.InstancedMesh | null = null;
+
+  private shortGrassTex: THREE.CanvasTexture | null = null;
+  private tallGrassTex: THREE.CanvasTexture | null = null;
+  private foliageTex: THREE.CanvasTexture | null = null;
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
   private lastColoredPlantCount = -1;
+  private lastSleepSiteCount = -1;
 
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
@@ -139,6 +232,11 @@ export class VegetationRenderer {
     this.lastCenterCx = Number.NaN;
     this.lastCenterCz = Number.NaN;
     this.lastColoredPlantCount = -1;
+    this.lastSleepSiteCount = -1;
+
+    this.shortGrassTex = createGrassBladeTexture(false);
+    this.tallGrassTex = createGrassBladeTexture(true);
+    this.foliageTex = createFoliageTexture();
 
     const totalChunks = (config.viewChunkRadius * 2 + 1) ** 2;
     const maxTrees = totalChunks * config.treesPerChunk;
@@ -168,6 +266,7 @@ export class VegetationRenderer {
       cLowGeom.translate(0, 2.75, 0);
       const cLowMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: this.foliageTex,
         roughness: 0.85,
         flatShading: true,
       });
@@ -178,6 +277,7 @@ export class VegetationRenderer {
       cHighGeom.translate(0, 4.15, 0);
       const cHighMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: this.foliageTex,
         roughness: 0.82,
         flatShading: true,
       });
@@ -188,6 +288,7 @@ export class VegetationRenderer {
       cTopGeom.translate(0, 5.45, 0);
       const cTopMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: this.foliageTex,
         roughness: 0.8,
         flatShading: true,
       });
@@ -209,6 +310,7 @@ export class VegetationRenderer {
       bLowGeom.translate(0, 3.45, 0);
       const bLowMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: this.foliageTex,
         roughness: 0.85,
         flatShading: true,
       });
@@ -220,6 +322,7 @@ export class VegetationRenderer {
       bHighGeom.translate(0.28, 4.45, 0.16);
       const bHighMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
+        map: this.foliageTex,
         roughness: 0.82,
         flatShading: true,
       });
@@ -284,27 +387,58 @@ export class VegetationRenderer {
       this.group.add(this.rockMesh);
     }
 
-    // 3. Decorative grass tufts with crossed tapered blades and wind wave deformation
+    // 3. Textured Short Grass & Tall Ambush Grass with wind wave deformation
     if (maxGrass > 0) {
-      const grassGeom = createGrassClusterGeometry();
-      const grassMat = new THREE.MeshStandardMaterial({
+      const shortGeom = createGrassClusterGeometry(false);
+      const shortMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.85,
+        map: this.shortGrassTex,
+        alphaTest: 0.32,
+        roughness: 0.86,
         metalness: 0.02,
         side: THREE.DoubleSide,
       });
-      applyWindSway(grassMat, this.windUniforms, {
+      applyWindSway(shortMat, this.windUniforms, {
         anchorY: 0,
-        amplitude: 0.38,
+        amplitude: 0.34,
         frequency: 3.1,
         spatialScale: 0.14,
+        heightPower: 1.55,
+      });
+      this.shortGrassMesh = this.createInstanced(
+        shortGeom,
+        shortMat,
+        maxGrass,
+        false
+      );
+
+      const tallGeom = createGrassClusterGeometry(true);
+      const tallMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.tallGrassTex,
+        alphaTest: 0.32,
+        roughness: 0.84,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      });
+      applyWindSway(tallMat, this.windUniforms, {
+        anchorY: 0,
+        amplitude: 0.44,
+        frequency: 2.6,
+        spatialScale: 0.12,
         heightPower: 1.65,
       });
-      this.grassMesh = this.createInstanced(grassGeom, grassMat, maxGrass, false);
-      this.group.add(this.grassMesh);
+      this.tallGrassMesh = this.createInstanced(
+        tallGeom,
+        tallMat,
+        maxGrass,
+        false
+      );
+
+      this.group.add(this.shortGrassMesh, this.tallGrassMesh);
     }
 
-    // 4. Edible Plant Organisms (matching wind sway on bushes & berries)
+    // 4. Edible Berry Bushes (distinct textured foliage + berries)
     const plantWind = {
       anchorY: 0,
       amplitude: 0.16,
@@ -318,6 +452,7 @@ export class VegetationRenderer {
     leafGeom.translate(0, 0.36, 0);
     const leafMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
+      map: this.foliageTex,
       roughness: 0.78,
       flatShading: true,
     });
@@ -339,10 +474,107 @@ export class VegetationRenderer {
 
     this.group.add(this.plantLeafMesh, this.plantBerryMesh);
     this.syncPlants(env.plants);
+
+    // 5. Animal Sleeping Groves & 3D Sheltered Dens
+    {
+      const cap = Math.max(MAX_SLEEP_SITES, env.sleepSites.length);
+      const bedGeom = new THREE.CylinderGeometry(2.2, 2.5, 0.14, 14);
+      bedGeom.translate(0, 0.06, 0);
+      const bedMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.foliageTex,
+        roughness: 0.94,
+      });
+      this.sleepBedMesh = this.createInstanced(bedGeom, bedMat, cap, false);
+
+      const rimGeom = new THREE.TorusGeometry(2.55, 0.28, 6, 16);
+      rimGeom.rotateX(Math.PI / 2);
+      rimGeom.translate(0, 0.14, 0);
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.92,
+        flatShading: true,
+      });
+      this.sleepRimMesh = this.createInstanced(rimGeom, rimMat, cap, true);
+
+      // Rock/earth den overhang hood covering the rear half of a den
+      const roofGeom = new THREE.SphereGeometry(
+        2.65,
+        10,
+        7,
+        0,
+        Math.PI * 1.15,
+        0,
+        Math.PI * 0.52
+      );
+      roofGeom.scale(1.12, 0.72, 1.05);
+      roofGeom.rotateY(Math.PI * 0.425);
+      roofGeom.translate(0, 0.04, -0.35);
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.9,
+        flatShading: true,
+      });
+      this.sleepRoofMesh = this.createInstanced(roofGeom, roofMat, cap, true);
+
+      this.group.add(this.sleepBedMesh, this.sleepRimMesh, this.sleepRoofMesh);
+      this.syncSleepSites(env.sleepSites);
+    }
+  }
+
+  syncSleepSites(sites: SleepSite[]): void {
+    if (!this.sleepBedMesh || !this.sleepRimMesh || !this.sleepRoofMesh) return;
+    if (sites.length === this.lastSleepSiteCount) return;
+    this.lastSleepSiteCount = sites.length;
+
+    for (let i = 0; i < sites.length; i++) {
+      const s = sites[i];
+      const baseScale = s.radius / 4.2;
+      this.dummy.position.set(s.x, s.y - 0.02, s.z);
+      this.dummy.rotation.set(0, s.id * 1.1, 0);
+      this.dummy.scale.setScalar(baseScale);
+      this.dummy.updateMatrix();
+      this.sleepBedMesh.setMatrixAt(i, this.dummy.matrix);
+      this.sleepRimMesh.setMatrixAt(i, this.dummy.matrix);
+
+      if (s.kind === 'den') {
+        this.dummy.scale.setScalar(baseScale * 1.04);
+        this.dummy.updateMatrix();
+        this.sleepRoofMesh.setMatrixAt(i, this.dummy.matrix);
+
+        this.color.setHex(0x524535);
+        this.sleepBedMesh.setColorAt(i, this.color);
+        this.color.setHex(0x6c655c);
+        this.sleepRimMesh.setColorAt(i, this.color);
+        const def = BIOME_DEFINITIONS[s.biome];
+        this.color.setRGB(
+          def.rockColor[0] * 0.92,
+          def.rockColor[1] * 0.92,
+          def.rockColor[2] * 0.92
+        );
+        this.sleepRoofMesh.setColorAt(i, this.color);
+      } else {
+        // Open mossy sleeping grove (low shrubby/stone windbreak on the back rim)
+        this.dummy.scale.set(baseScale * 0.72, baseScale * 0.32, baseScale * 0.72);
+        this.dummy.updateMatrix();
+        this.sleepRoofMesh.setMatrixAt(i, this.dummy.matrix);
+
+        this.color.setHex(0x889948);
+        this.sleepBedMesh.setColorAt(i, this.color);
+        this.color.setHex(0x5d4a35);
+        this.sleepRimMesh.setColorAt(i, this.color);
+        this.color.setHex(0x4c6b36);
+        this.sleepRoofMesh.setColorAt(i, this.color);
+      }
+    }
+    this.commitGroup(
+      [this.sleepBedMesh, this.sleepRimMesh, this.sleepRoofMesh],
+      sites.length
+    );
   }
 
   /**
-   * Streams trees, cacti, rocks, and grass for chunks around (targetX, targetZ).
+   * Streams trees, cacti, rocks, short grass, and tall ambush grass for chunks around (targetX, targetZ).
    */
   updateAround(
     targetX: number,
@@ -365,7 +597,8 @@ export class VegetationRenderer {
     let broadIdx = 0;
     let cactusIdx = 0;
     let rockIdx = 0;
-    let grassIdx = 0;
+    let shortGrassIdx = 0;
+    let tallGrassIdx = 0;
 
     for (let cz = centerCz - r; cz <= centerCz + r; cz++) {
       for (let cx = centerCx - r; cx <= centerCx + r; cx++) {
@@ -418,7 +651,6 @@ export class VegetationRenderer {
             this.broadTrunkMesh.setMatrixAt(broadIdx, this.dummy.matrix);
 
             if (def.treeStyle === 'acacia') {
-              // Flat, wide umbrella crown for Savanna acacia
               this.dummy.scale.set(t.scale * 1.4, t.scale * 0.45, t.scale * 1.4);
               this.dummy.position.set(t.x, t.y + 1.6 * t.scale, t.z);
               this.dummy.updateMatrix();
@@ -508,23 +740,30 @@ export class VegetationRenderer {
           }
         }
 
-        if (this.grassMesh) {
-          for (let i = 0; i < props.grass.length; i++) {
-            const g = props.grass[i];
-            const def = BIOME_DEFINITIONS[g.biome];
-            this.dummy.position.set(g.x, g.y - 0.04, g.z);
-            this.dummy.rotation.set(0, g.rotationY, 0);
-            this.dummy.scale.setScalar(g.scale);
-            this.dummy.updateMatrix();
-            this.grassMesh.setMatrixAt(grassIdx, this.dummy.matrix);
+        for (let i = 0; i < props.grass.length; i++) {
+          const g = props.grass[i];
+          const def = BIOME_DEFINITIONS[g.biome];
+          this.dummy.position.set(g.x, g.y - 0.04, g.z);
+          this.dummy.rotation.set(0, g.rotationY, 0);
+          this.dummy.scale.setScalar(g.scale);
+          this.dummy.updateMatrix();
 
-            this.color.setRGB(
-              def.grassColor[0] * g.tint,
-              def.grassColor[1] * g.tint,
-              def.grassColor[2] * g.tint
-            );
-            this.grassMesh.setColorAt(grassIdx, this.color);
-            grassIdx++;
+          // Slight warm-olive / lush-emerald variation across blades
+          const warmShift = (g.tint - 1) * 0.25;
+          this.color.setRGB(
+            Math.max(0, Math.min(1, def.grassColor[0] * g.tint + warmShift)),
+            Math.max(0, Math.min(1, def.grassColor[1] * g.tint)),
+            Math.max(0, Math.min(1, def.grassColor[2] * g.tint - warmShift * 0.5))
+          );
+
+          if (g.isTall && this.tallGrassMesh) {
+            this.tallGrassMesh.setMatrixAt(tallGrassIdx, this.dummy.matrix);
+            this.tallGrassMesh.setColorAt(tallGrassIdx, this.color);
+            tallGrassIdx++;
+          } else if (this.shortGrassMesh) {
+            this.shortGrassMesh.setMatrixAt(shortGrassIdx, this.dummy.matrix);
+            this.shortGrassMesh.setColorAt(shortGrassIdx, this.color);
+            shortGrassIdx++;
           }
         }
       }
@@ -548,7 +787,8 @@ export class VegetationRenderer {
       cactusIdx
     );
     this.commitGroup([this.rockMesh], rockIdx);
-    this.commitGroup([this.grassMesh], grassIdx);
+    this.commitGroup([this.shortGrassMesh], shortGrassIdx);
+    this.commitGroup([this.tallGrassMesh], tallGrassIdx);
   }
 
   private commitGroup(
@@ -630,9 +870,13 @@ export class VegetationRenderer {
       this.cactusArmLMesh,
       this.cactusArmRMesh,
       this.rockMesh,
-      this.grassMesh,
+      this.shortGrassMesh,
+      this.tallGrassMesh,
       this.plantLeafMesh,
       this.plantBerryMesh,
+      this.sleepBedMesh,
+      this.sleepRimMesh,
+      this.sleepRoofMesh,
     ];
 
     for (const mesh of meshes) {
@@ -641,6 +885,19 @@ export class VegetationRenderer {
         (mesh.material as THREE.Material).dispose();
         this.group.remove(mesh);
       }
+    }
+
+    if (this.shortGrassTex) {
+      this.shortGrassTex.dispose();
+      this.shortGrassTex = null;
+    }
+    if (this.tallGrassTex) {
+      this.tallGrassTex.dispose();
+      this.tallGrassTex = null;
+    }
+    if (this.foliageTex) {
+      this.foliageTex.dispose();
+      this.foliageTex = null;
     }
 
     this.coniferTrunkMesh = null;
@@ -654,8 +911,12 @@ export class VegetationRenderer {
     this.cactusArmLMesh = null;
     this.cactusArmRMesh = null;
     this.rockMesh = null;
-    this.grassMesh = null;
+    this.shortGrassMesh = null;
+    this.tallGrassMesh = null;
     this.plantLeafMesh = null;
     this.plantBerryMesh = null;
+    this.sleepBedMesh = null;
+    this.sleepRimMesh = null;
+    this.sleepRoofMesh = null;
   }
 }

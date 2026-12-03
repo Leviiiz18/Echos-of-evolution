@@ -5,7 +5,7 @@ import {
   evaluateBrain,
   type BrainEvaluation,
 } from '../genetics/NeuralBrain';
-import type { CreatureEntity, PlantEntity } from '../types/organism';
+import type { CreatureEntity, PlantEntity, SleepSite } from '../types/organism';
 import type { PingBeacon } from '../types/simulation';
 
 export interface InteractionCounters {
@@ -21,6 +21,10 @@ export interface SteeringIntent {
 
 export interface NeuralEnvCue {
   climateStress: number; // 0..1
+  nightFactor?: number;  // 0..1
+  sleepSiteGrid?: SpatialGrid<SleepSite> | null;
+  isInTallGrass?: ((x: number, z: number) => boolean) | null;
+  onNeedDen?: ((creature: CreatureEntity) => SleepSite | null) | null;
 }
 
 const DEFAULT_ENV_CUE: NeuralEnvCue = { climateStress: 0.1 };
@@ -65,23 +69,22 @@ export class InteractionSystem {
     }
     if (herbivore.injuredTimer > 0) {
       herbivore.injuredTimer = Math.max(0, herbivore.injuredTimer - dt);
-    } else if (
-      herbivore.health < herbivore.maxHealth &&
-      herbivore.energy > herbivore.maxEnergy * 0.55 &&
-      herbivore.hunger < 55
-    ) {
-      herbivore.health = Math.min(
-        herbivore.maxHealth,
-        herbivore.health + 1.6 * dt
-      );
     }
 
-    // 1. Sensory queries for neural brain
+    // 1. Sensory queries for neural brain (camouflaged hunters in tall grass are harder to spot)
+    const camoDetectRadius = herbivore.visionRange * 0.42;
+    const camoDetectSq = camoDetectRadius * camoDetectRadius;
     const nearestThreat = carnivoreGrid.findNearest(
       herbivore.x,
       herbivore.z,
       herbivore.visionRange,
-      (c) => c.alive
+      (c) => {
+        if (!c.alive) return false;
+        if (!c.camouflaged) return true;
+        const dx = c.x - herbivore.x;
+        const dz = c.z - herbivore.z;
+        return dx * dx + dz * dz <= camoDetectSq;
+      }
     );
     const nearestPlant = plantGrid.findNearest(
       herbivore.x,
@@ -134,9 +137,10 @@ export class InteractionSystem {
       this.brainOut.forage > 0.2;
 
     if (nearestThreat && !boldHungryHoldout) {
-      // Interrupt grazing immediately when predator threat triggers neural flee
+      // Interrupt grazing & sleeping immediately when predator threat triggers neural flee
       herbivore.grazingProgress = 0;
       herbivore.grazingPlantId = null;
+      herbivore.sleepSiteId = null;
 
       const threat = nearestThreat.item;
       herbivore.state = 'flee';
@@ -327,7 +331,67 @@ export class InteractionSystem {
       }
     }
 
-    // 4. Rest vs Explore decided by neural energy-conservation drive
+    // 4. Seek nearest sleeping grove/den when wounded, tired, or at night
+    const nightFactor = envCue.nightFactor ?? 0;
+    const minSleepMet = herbivore.sleepTimer >= 6.0;
+    const needsSleep =
+      herbivore.injuredTimer <= 0 &&
+      hungerNorm < 0.72 &&
+      (herbivore.health < herbivore.maxHealth * 0.78 ||
+        energyNorm < 0.38 ||
+        (nightFactor > 0.45 && energyNorm < 0.85) ||
+        (herbivore.state === 'sleep' && !minSleepMet));
+
+    if (needsSleep && envCue.sleepSiteGrid) {
+      const doneSleeping =
+        herbivore.state === 'sleep' &&
+        minSleepMet &&
+        herbivore.health >= herbivore.maxHealth * 0.96 &&
+        energyNorm >= 0.86 &&
+        nightFactor < 0.35;
+
+      if (!doneSleeping) {
+        let nearestSite = envCue.sleepSiteGrid.findNearest(
+          herbivore.x,
+          herbivore.z,
+          76
+        )?.item ?? null;
+        if (!nearestSite && envCue.onNeedDen) {
+          nearestSite = envCue.onNeedDen(herbivore);
+        }
+        if (nearestSite) {
+          const dx = nearestSite.x - herbivore.x;
+          const dz = nearestSite.z - herbivore.z;
+          const distSq = dx * dx + dz * dz;
+          const restRadiusSq = (nearestSite.radius * 0.92) ** 2;
+          if (distSq <= restRadiusSq) {
+            herbivore.state = 'sleep';
+            herbivore.sleepTimer += dt;
+            herbivore.sleepSiteId = nearestSite.id;
+            herbivore.targetId = nearestSite.id;
+            herbivore.brainDecision = 'Sleeping';
+            return {
+              desiredHeading: herbivore.heading,
+              targetSpeed: 0,
+            };
+          }
+
+          herbivore.state = 'rest';
+          herbivore.sleepTimer = 0;
+          herbivore.sleepSiteId = null;
+          herbivore.targetId = nearestSite.id;
+          herbivore.brainDecision = 'Seek Bed';
+          return {
+            desiredHeading: Math.atan2(dx, dz),
+            targetSpeed: herbivore.maxSpeed * 0.65,
+          };
+        }
+      }
+    }
+    herbivore.sleepTimer = 0;
+    herbivore.sleepSiteId = null;
+
+    // 5. Rest vs Explore decided by neural energy-conservation drive
     if (
       energyNorm < 0.48 &&
       hungerNorm < 0.52 &&
@@ -388,17 +452,13 @@ export class InteractionSystem {
       carnivore.biteCooldown = Math.max(0, carnivore.biteCooldown - dt);
     }
 
-    // Slow natural healing when well-fed
-    if (
-      carnivore.health < carnivore.maxHealth &&
-      carnivore.energy > carnivore.maxEnergy * 0.5 &&
-      carnivore.hunger < 55
-    ) {
-      carnivore.health = Math.min(
-        carnivore.maxHealth,
-        carnivore.health + 1.2 * dt
-      );
-    }
+    const inTallGrass =
+      envCue.isInTallGrass?.(carnivore.x, carnivore.z) ?? false;
+    carnivore.camouflaged =
+      inTallGrass &&
+      carnivore.dashTimer <= 0 &&
+      carnivore.recoveryTimer <= 0 &&
+      carnivore.state !== 'sleep';
 
     // Gather nearby carnivores (split into own packmates vs rival packs)
     const isSolitaryHabitat =
@@ -475,11 +535,66 @@ export class InteractionSystem {
     carnivore.brainCaution = this.brainOut.caution;
     carnivore.brainEffort = this.brainOut.effort;
 
-    // Satiation & neural energy-conservation threshold (only rest when truly fed)
+    // Satiation, sleeping & energy-conservation threshold
+    const nightFactor = envCue.nightFactor ?? 0;
     const hungerSatiateLimit = 22 - this.brainOut.forage * 6;
     const energyRestFloor = 0.78 - this.brainOut.effort * 0.08;
     const isSatiated =
       carnivore.hunger < hungerSatiateLimit && carnEnergyNorm > energyRestFloor;
+
+    const minCarnSleepMet = carnivore.sleepTimer >= 6.5;
+    const needsSleep =
+      carnivore.hunger < 76 &&
+      (carnivore.health < carnivore.maxHealth * 0.74 ||
+        carnEnergyNorm < 0.36 ||
+        (isSatiated && (nightFactor > 0.45 || carnEnergyNorm < 0.86)) ||
+        (carnivore.state === 'sleep' &&
+          carnivore.hunger < 65 &&
+          (!minCarnSleepMet ||
+            !(carnivore.health >= carnivore.maxHealth * 0.96 &&
+              carnEnergyNorm >= 0.86 &&
+              nightFactor < 0.35))));
+
+    if (needsSleep && (!directPrey || directPrey.distanceSq > 16 * 16 || isSatiated) && envCue.sleepSiteGrid) {
+      let nearestSite = envCue.sleepSiteGrid.findNearest(
+        carnivore.x,
+        carnivore.z,
+        72
+      )?.item ?? null;
+      if (!nearestSite && envCue.onNeedDen) {
+        nearestSite = envCue.onNeedDen(carnivore);
+      }
+      if (nearestSite) {
+        const dx = nearestSite.x - carnivore.x;
+        const dz = nearestSite.z - carnivore.z;
+        const distSq = dx * dx + dz * dz;
+        const restRadiusSq = (nearestSite.radius * 0.92) ** 2;
+        if (distSq <= restRadiusSq) {
+          carnivore.state = 'sleep';
+          carnivore.sleepTimer += dt;
+          carnivore.sleepSiteId = nearestSite.id;
+          carnivore.camouflaged = false;
+          carnivore.targetId = nearestSite.id;
+          carnivore.brainDecision = 'Sleeping';
+          return {
+            desiredHeading: carnivore.heading,
+            targetSpeed: 0,
+          };
+        }
+
+        carnivore.state = 'rest';
+        carnivore.sleepTimer = 0;
+        carnivore.sleepSiteId = null;
+        carnivore.targetId = nearestSite.id;
+        carnivore.brainDecision = 'Seek Den';
+        return {
+          desiredHeading: Math.atan2(dx, dz),
+          targetSpeed: carnivore.maxSpeed * 0.64,
+        };
+      }
+    }
+    carnivore.sleepTimer = 0;
+    carnivore.sleepSiteId = null;
 
     if (isSatiated) {
       carnivore.state = 'rest';
@@ -630,14 +745,20 @@ export class InteractionSystem {
       }
 
       const effortHuntMult = clamp(0.96 + this.brainOut.effort * 0.16, 0.9, 1.18);
+      const isStealthStalk =
+        carnivore.camouflaged &&
+        carnivore.dashTimer <= 0 &&
+        chosenDistSq > 11 * 11;
       const speedMult =
         (carnivore.dashTimer > 0
           ? 1.56
           : carnivore.recoveryTimer > 0
             ? 0.58
-            : carnivore.hasteTimer > 0
-              ? 1.26
-              : 1.04) * effortHuntMult;
+            : isStealthStalk
+              ? 0.8
+              : carnivore.hasteTimer > 0
+                ? 1.26
+                : 1.04) * effortHuntMult;
 
       let chaseHeading =
         Math.atan2(chosenPrey.x - carnivore.x, chosenPrey.z - carnivore.z) +
@@ -664,9 +785,11 @@ export class InteractionSystem {
       carnivore.brainDecision =
         carnivore.dashTimer > 0
           ? 'Pounce Strike'
-          : isPackChase
-            ? 'Pack Hunt'
-            : 'Stalk Prey';
+          : carnivore.camouflaged
+            ? 'Ambush Stealth'
+            : isPackChase
+              ? 'Pack Hunt'
+              : 'Stalk Prey';
       return {
         desiredHeading: chaseHeading,
         targetSpeed: carnivore.maxSpeed * speedMult,
@@ -691,36 +814,46 @@ export class InteractionSystem {
       };
     }
 
-    // Territory tether so packs do not drift into another pack's territory
+    // Territory tether + cohesive pack travel (cohesion + heading alignment without crowding)
     if (terrDistSq > 68 * 68) {
       const homeHeading = Math.atan2(terrDx, terrDz);
       const bx = Math.sin(carnivore.wanderAngle) * 0.45 + Math.sin(homeHeading) * 0.55;
       const bz = Math.cos(carnivore.wanderAngle) * 0.45 + Math.cos(homeHeading) * 0.55;
       carnivore.wanderAngle = Math.atan2(bx, bz);
     } else if (!isSolitaryHabitat) {
-      let nearestMate: CreatureEntity | null = null;
-      let nearestMateDistSq = Infinity;
+      let packCount = 0;
+      let sumX = 0;
+      let sumZ = 0;
+      let alignX = 0;
+      let alignZ = 0;
       for (let i = 0; i < this.nearbyPackmates.length; i++) {
         const mate = this.nearbyPackmates[i];
         if (!mate.alive || mate.id === carnivore.id) continue;
         if (mate.packId !== carnivore.packId) continue;
-        const dx = mate.x - carnivore.x;
-        const dz = mate.z - carnivore.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq > 14 * 14 && dSq < nearestMateDistSq) {
-          nearestMateDistSq = dSq;
-          nearestMate = mate;
-        }
+        if (mate.state === 'sleep') continue;
+        sumX += mate.x;
+        sumZ += mate.z;
+        alignX += Math.sin(mate.heading);
+        alignZ += Math.cos(mate.heading);
+        packCount++;
       }
-      if (nearestMate) {
-        const mateHeading = Math.atan2(
-          nearestMate.x - carnivore.x,
-          nearestMate.z - carnivore.z
-        );
+      if (packCount > 0) {
+        const cx = sumX / packCount;
+        const cz = sumZ / packCount;
+        const dx = cx - carnivore.x;
+        const dz = cz - carnivore.z;
+        const dSq = dx * dx + dz * dz;
+        const cohWeight = dSq > 9.5 * 9.5 ? 0.36 : 0.08;
+        const cohHeading = Math.atan2(dx, dz);
+        const alignHeading = Math.atan2(alignX, alignZ);
         const blendX =
-          Math.sin(carnivore.wanderAngle) * 0.65 + Math.sin(mateHeading) * 0.35;
+          Math.sin(carnivore.wanderAngle) * (0.64 - cohWeight * 0.5) +
+          Math.sin(cohHeading) * cohWeight +
+          Math.sin(alignHeading) * 0.24;
         const blendZ =
-          Math.cos(carnivore.wanderAngle) * 0.65 + Math.cos(mateHeading) * 0.35;
+          Math.cos(carnivore.wanderAngle) * (0.64 - cohWeight * 0.5) +
+          Math.cos(cohHeading) * cohWeight +
+          Math.cos(alignHeading) * 0.24;
         carnivore.wanderAngle = Math.atan2(blendX, blendZ);
       }
     }
@@ -889,8 +1022,10 @@ export class InteractionSystem {
       return true;
     }
 
-    // Non-lethal bite: prey survives, slows down injured for ~2.3s before running again
+    // Non-lethal bite: prey wakes, enters injured slow-down, and waits before health regen resumes
     prey.injuredTimer = 2.3;
+    prey.regenDelayTimer = 6.0;
+    prey.sleepSiteId = null;
     prey.dashTimer = 0;
     prey.grazingProgress = 0;
     prey.grazingPlantId = null;

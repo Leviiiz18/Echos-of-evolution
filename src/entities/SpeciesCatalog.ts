@@ -1,4 +1,5 @@
 import type { SeededRandom } from '../engine/Random';
+import type { CourtshipKind } from '../types/organism';
 import type { BiomeId } from '../types/world';
 
 export type HerbivoreKind =
@@ -26,6 +27,8 @@ export interface SpeciesProfile {
   sizeMult: number;
   visionMult: number;
   efficiencyMult: number;
+  courtshipKind: CourtshipKind;
+  courtshipLabel: string;
 }
 
 export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
@@ -40,6 +43,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 0.96,
     visionMult: 1.04,
     efficiencyMult: 1.0,
+    courtshipKind: 'prance_display',
+    courtshipLabel: 'Prance & Stot',
   },
   moss_tapir: {
     id: 'moss_tapir',
@@ -52,6 +57,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 1.06,
     visionMult: 0.98,
     efficiencyMult: 1.09,
+    courtshipKind: 'whistle_trail',
+    courtshipLabel: 'Whistle & Scent',
   },
   frost_elk: {
     id: 'frost_elk',
@@ -64,6 +71,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 1.12,
     visionMult: 1.0,
     efficiencyMult: 1.04,
+    courtshipKind: 'bugle_rut',
+    courtshipLabel: 'Bugle & Antler',
   },
   sand_oryx: {
     id: 'sand_oryx',
@@ -76,6 +85,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 0.98,
     visionMult: 1.1,
     efficiencyMult: 1.02,
+    courtshipKind: 'horn_strut',
+    courtshipLabel: 'Horn Strut',
   },
   crimson_wolf: {
     id: 'crimson_wolf',
@@ -88,6 +99,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 1.02,
     visionMult: 1.02,
     efficiencyMult: 1.0,
+    courtshipKind: 'howl_playbow',
+    courtshipLabel: 'Howl & Play-Bow',
   },
   shadow_panther: {
     id: 'shadow_panther',
@@ -100,6 +113,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 0.96,
     visionMult: 1.06,
     efficiencyMult: 0.98,
+    courtshipKind: 'call_roll',
+    courtshipLabel: 'Vocal Call & Roll',
   },
   amber_jackal: {
     id: 'amber_jackal',
@@ -112,6 +127,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 0.94,
     visionMult: 1.1,
     efficiencyMult: 1.06,
+    courtshipKind: 'duet_trot',
+    courtshipLabel: 'Yip & Pair Trot',
   },
   frost_lynx: {
     id: 'frost_lynx',
@@ -124,6 +141,8 @@ export const SPECIES_PROFILES: Record<SpeciesKind, SpeciesProfile> = {
     sizeMult: 1.1,
     visionMult: 1.04,
     efficiencyMult: 1.05,
+    courtshipKind: 'yowl_scrape',
+    courtshipLabel: 'Yowl & Scrape',
   },
 };
 

@@ -10,10 +10,18 @@ const MAX_HERBIVORE_POPULATION = 115;
 const MAX_CARNIVORE_POPULATION = 26;
 const MATE_RANGE_MULTIPLIER = 1.2;
 const MATE_PAIR_RADIUS = 3.4;
+const PLAYER_COURT_RADIUS = 16;
 
 export interface ReproductionStats {
   births: number;
   mutations: number;
+}
+
+export interface PlayerCourtshipResult {
+  started: boolean;
+  target: CreatureEntity | null;
+  mated: boolean;
+  child: CreatureEntity | null;
 }
 
 /**
@@ -24,20 +32,36 @@ export class ReproductionSystem {
   canReproduce(c: CreatureEntity): boolean {
     const validState =
       c.playerControlled || (c.state !== 'flee' && c.state !== 'hunt');
+    const minEnergyRatio = c.playerControlled
+      ? 0.28
+      : c.attractionProgress >= 100
+        ? 0.34
+        : c.reproThresholdRatio;
+    const minHealthRatio = c.playerControlled ? 0.45 : 0.65;
     return (
       c.alive &&
       c.age >= c.maturityAge &&
       c.reproCooldown <= 0 &&
-      c.energy >= c.maxEnergy * c.reproThresholdRatio &&
-      c.health >= c.maxHealth * 0.65 &&
-      c.hunger < 58 &&
+      c.energy >= c.maxEnergy * minEnergyRatio &&
+      c.health >= c.maxHealth * minHealthRatio &&
+      c.hunger < 65 &&
       validState
     );
   }
 
+  isCompatibleMate(a: CreatureEntity, b: CreatureEntity): boolean {
+    return (
+      a.id !== b.id &&
+      a.alive &&
+      b.alive &&
+      a.speciesKind === b.speciesKind &&
+      a.sex !== b.sex
+    );
+  }
+
   /**
-   * Steers an eligible wandering creature toward a nearby compatible mate and
-   * returns a mating steering intent if a mate is found.
+   * Steers an eligible wandering creature toward a nearby opposite-sex mate
+   * of the same species and initiates brief IRL courtship display on approach.
    */
   findMateIntent(
     creature: CreatureEntity,
@@ -49,21 +73,197 @@ export class ReproductionSystem {
       creature.x,
       creature.z,
       creature.visionRange * MATE_RANGE_MULTIPLIER,
-      (other) => other.id !== creature.id && this.canReproduce(other)
+      (other) => this.isCompatibleMate(creature, other) && this.canReproduce(other)
     );
 
     if (!mateMatch) return null;
 
+    if (
+      mateMatch.distanceSq <= 9.5 * 9.5 &&
+      creature.courtshipTimer <= 0 &&
+      creature.courtshipCooldown <= 0
+    ) {
+      creature.courtshipTimer = 1.25;
+      creature.courtshipCooldown = 4.2;
+    }
+
     creature.state = 'mate';
-    creature.brainDecision = 'Seek Mate';
+    creature.brainDecision =
+      creature.courtshipTimer > 0 ? 'Courtship Display' : 'Seek Mate';
     creature.targetId = mateMatch.item.id;
     return {
       desiredHeading: Math.atan2(
         mateMatch.item.x - creature.x,
         mateMatch.item.z - creature.z
       ),
-      targetSpeed: creature.maxSpeed * 0.72,
+      targetSpeed: creature.maxSpeed * (creature.courtshipTimer > 0 ? 0.45 : 0.72),
     };
+  }
+
+  private spawnOffspringPair(
+    type: 'herbivore' | 'carnivore',
+    parentA: CreatureEntity,
+    parentB: CreatureEntity,
+    list: CreatureEntity[],
+    terrain: TerrainGenerator,
+    factory: OrganismFactory,
+    rng: SeededRandom
+  ): { child: CreatureEntity; mutationsApplied: number } {
+    const energyCostRatio = 0.28;
+    parentA.energy = Math.max(
+      10,
+      parentA.energy - parentA.maxEnergy * energyCostRatio
+    );
+    parentB.energy = Math.max(
+      10,
+      parentB.energy - parentB.maxEnergy * energyCostRatio
+    );
+    parentA.hunger = Math.min(100, parentA.hunger + 12);
+    parentB.hunger = Math.min(100, parentB.hunger + 12);
+
+    const cooldown = type === 'herbivore' ? 24 : 30;
+    parentA.reproCooldown = cooldown;
+    parentB.reproCooldown = cooldown;
+    parentA.offspringCount += 1;
+    parentB.offspringCount += 1;
+    parentA.attractionProgress = 0;
+    parentB.attractionProgress = 0;
+    parentA.courtshipTimer = 0;
+    parentB.courtshipTimer = 0;
+    parentA.state = 'wander';
+    parentB.state = 'wander';
+
+    const childRawGenome = crossoverGenomes(parentA.genome, parentB.genome, rng);
+    const { genome: childGenome, mutationsApplied } = mutateGenome(
+      childRawGenome,
+      rng
+    );
+
+    const midX = (parentA.x + parentB.x) * 0.5 + rng.range(-1.2, 1.2);
+    const midZ = (parentA.z + parentB.z) * 0.5 + rng.range(-1.2, 1.2);
+    const generation = Math.max(parentA.generation, parentB.generation) + 1;
+    const lineageId =
+      childGenome.speciesKind === parentA.speciesKind
+        ? parentA.lineageId
+        : parentB.lineageId;
+    const offspringOpts = {
+      genome: childGenome,
+      generation,
+      lineageId,
+      parentIds: [parentA.id, parentB.id] as [number, number],
+    };
+
+    const child =
+      type === 'herbivore'
+        ? factory.createHerbivore(
+            terrain,
+            rng,
+            { x: midX, z: midZ },
+            offspringOpts
+          )
+        : factory.createCarnivore(
+            terrain,
+            rng,
+            { x: midX, z: midZ },
+            {
+              packId: parentA.packId,
+              territoryX: parentA.territoryX,
+              territoryZ: parentA.territoryZ,
+            },
+            offspringOpts
+          );
+
+    list.push(child);
+    return { child, mutationsApplied };
+  }
+
+  /**
+   * Handles active player courtship ("rizz") toward the nearest opposite-sex
+   * adult of the same species: triggers authentic species-specific display,
+   * raises target attraction, and pairs once attraction reaches 100%.
+   */
+  stepPlayerCourtship(
+    player: CreatureEntity,
+    courtTriggered: boolean,
+    sameSpeciesGrid: SpatialGrid<CreatureEntity>,
+    list: CreatureEntity[],
+    terrain: TerrainGenerator,
+    factory: OrganismFactory,
+    rng: SeededRandom,
+    dt: number
+  ): PlayerCourtshipResult {
+    const cap =
+      player.type === 'herbivore'
+        ? MAX_HERBIVORE_POPULATION
+        : MAX_CARNIVORE_POPULATION;
+
+    const targetMatch = sameSpeciesGrid.findNearest(
+      player.x,
+      player.z,
+      PLAYER_COURT_RADIUS,
+      (other) =>
+        this.isCompatibleMate(player, other) &&
+        other.age >= other.maturityAge
+    );
+    const target = targetMatch ? targetMatch.item : null;
+
+    let started = false;
+    if (
+      courtTriggered &&
+      player.courtshipCooldown <= 0 &&
+      player.energy > player.maxEnergy * 0.1
+    ) {
+      started = true;
+      player.courtshipTimer = 1.65;
+      player.courtshipCooldown = 2.0;
+      player.energy = Math.max(0, player.energy - 2.5);
+
+      if (target) {
+        const dist = Math.sqrt(targetMatch!.distanceSq);
+        const closeness = Math.max(0.45, 1 - dist / (PLAYER_COURT_RADIUS * 1.15));
+        const vitality =
+          0.65 +
+          0.35 * (player.health / Math.max(1, player.maxHealth)) +
+          0.2 * (player.energy / Math.max(1, player.maxEnergy));
+        const gain = (32 + closeness * 18) * vitality;
+        target.attractionProgress = Math.min(100, target.attractionProgress + gain);
+        target.targetId = player.id;
+        target.state = 'mate';
+        target.brainDecision =
+          target.attractionProgress >= 75 ? 'Attracted' : 'Observing Courtship';
+        if (target.attractionProgress >= 45) {
+          target.courtshipTimer = Math.max(target.courtshipTimer, 1.35);
+        }
+      }
+    }
+
+    // Gradual passive allure while player is actively performing courtship nearby
+    if (target && player.courtshipTimer > 0 && targetMatch!.distanceSq <= 100) {
+      target.attractionProgress = Math.min(100, target.attractionProgress + 16 * dt);
+      target.heading = Math.atan2(player.x - target.x, player.z - target.z);
+    }
+
+    if (
+      target &&
+      target.attractionProgress >= 100 &&
+      targetMatch!.distanceSq <= (MATE_PAIR_RADIUS * 2.2) ** 2 &&
+      player.reproCooldown <= 0 &&
+      target.reproCooldown <= 0 &&
+      list.filter((c) => c.alive).length < cap
+    ) {
+      const { child } = this.spawnOffspringPair(
+        player.type,
+        player,
+        target,
+        list,
+        terrain,
+        factory,
+        rng
+      );
+      return { started, target, mated: true, child };
+    }
+
+    return { started, target, mated: false, child: null };
   }
 
   /**
@@ -102,78 +302,23 @@ export class ReproductionSystem {
         parentA.z,
         searchRadius,
         (other) =>
-          other.id !== parentA.id &&
+          this.isCompatibleMate(parentA, other) &&
           this.canReproduce(other) &&
           (other.x - parentA.x) ** 2 + (other.z - parentA.z) ** 2 <= maxDistSq
       );
 
       if (!mateMatch) continue;
       const parentB = mateMatch.item;
-
-      // Energy investment & cooldowns
-      const energyCostRatio = 0.28;
-      parentA.energy = Math.max(
-        10,
-        parentA.energy - parentA.maxEnergy * energyCostRatio
-      );
-      parentB.energy = Math.max(
-        10,
-        parentB.energy - parentB.maxEnergy * energyCostRatio
-      );
-      parentA.hunger = Math.min(100, parentA.hunger + 12);
-      parentB.hunger = Math.min(100, parentB.hunger + 12);
-
-      const cooldown = type === 'herbivore' ? 24 : 30;
-      parentA.reproCooldown = cooldown;
-      parentB.reproCooldown = cooldown;
-      parentA.offspringCount += 1;
-      parentB.offspringCount += 1;
-      parentA.state = 'wander';
-      parentB.state = 'wander';
-
-      // Crossover & Mutation
-      const childRawGenome = crossoverGenomes(parentA.genome, parentB.genome, rng);
-      const { genome: childGenome, mutationsApplied } = mutateGenome(
-        childRawGenome,
+      const res = this.spawnOffspringPair(
+        type,
+        parentA,
+        parentB,
+        list,
+        terrain,
+        factory,
         rng
       );
-      mutations += mutationsApplied;
-
-      const midX = (parentA.x + parentB.x) * 0.5 + rng.range(-1.2, 1.2);
-      const midZ = (parentA.z + parentB.z) * 0.5 + rng.range(-1.2, 1.2);
-      const generation = Math.max(parentA.generation, parentB.generation) + 1;
-      const lineageId =
-        childGenome.speciesKind === parentA.speciesKind
-          ? parentA.lineageId
-          : parentB.lineageId;
-      const offspringOpts = {
-        genome: childGenome,
-        generation,
-        lineageId,
-        parentIds: [parentA.id, parentB.id] as [number, number],
-      };
-
-      const child =
-        type === 'herbivore'
-          ? factory.createHerbivore(
-              terrain,
-              rng,
-              { x: midX, z: midZ },
-              offspringOpts
-            )
-          : factory.createCarnivore(
-              terrain,
-              rng,
-              { x: midX, z: midZ },
-              {
-                packId: parentA.packId,
-                territoryX: parentA.territoryX,
-                territoryZ: parentA.territoryZ,
-              },
-              offspringOpts
-            );
-
-      list.push(child);
+      mutations += res.mutationsApplied;
       births += 1;
     }
 

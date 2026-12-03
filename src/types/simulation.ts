@@ -1,4 +1,4 @@
-import type { BehaviorState, EscapeStyle } from './organism';
+import type { BehaviorState, CreatureSex, EscapeStyle } from './organism';
 import type { BiomeInfo, WeatherSnapshot } from './world';
 
 export type SimStatus = 'idle' | 'running' | 'paused';
@@ -17,6 +17,8 @@ export interface PlayerInput {
   turn: number;    // -1..1
   sprint: boolean;
   dash: boolean;
+  court: boolean;
+  makeDen: boolean;
 }
 
 export interface PingBeacon {
@@ -125,15 +127,19 @@ export interface EvolutionReport {
 export interface NearbyAnimalInfo {
   id: number;
   name: string;
+  sex: CreatureSex;
   type: 'herbivore' | 'carnivore';
   generation: number;
   distance: number;
   badgeColor: string;
+  canMateWith: boolean;
+  attraction: number;
 }
 
 export interface HoveredAnimalInfo {
   id: number;
   name: string;
+  sex: CreatureSex;
   type: 'herbivore' | 'carnivore';
   generation: number;
   health: number;
@@ -148,7 +154,10 @@ export interface HoveredAnimalInfo {
 export interface PossessedSnapshot {
   id: number;
   type: 'herbivore' | 'carnivore';
+  sex: CreatureSex;
   speciesName: string;
+  courtshipLabel: string;
+  courtshipActive: boolean;
   badgeColor: string;
   generation: number;
   age: number;
@@ -161,6 +170,8 @@ export interface PossessedSnapshot {
   health: number;
   maxHealth: number;
   injured: boolean;
+  camouflaged: boolean;
+  sleeping: boolean;
   hunger: number;
   state: BehaviorState;
   alive: boolean;
