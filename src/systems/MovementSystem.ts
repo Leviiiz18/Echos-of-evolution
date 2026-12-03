@@ -1,7 +1,10 @@
 import type { SpatialGrid } from '../engine/SpatialGrid';
 import type { CreatureEntity, TreeObstacle } from '../types/organism';
 import type { PlayerInput } from '../types/simulation';
-import type { TerrainGenerator } from '../world/TerrainGenerator';
+import {
+  DEEP_WATER_LEVEL,
+  type TerrainGenerator,
+} from '../world/TerrainGenerator';
 import type { SteeringIntent } from './InteractionSystem';
 
 function normalizeAngle(angle: number): number {
@@ -88,6 +91,26 @@ export class MovementSystem {
       this.nearbyAllies.length = 0;
     }
 
+    // 1c. Deep river/lake bank avoidance steering so animals turn along shores instead of walking into deep water
+    const aheadX = creature.x + Math.sin(creature.heading) * 3.8;
+    const aheadZ = creature.z + Math.cos(creature.heading) * 3.8;
+    if (terrain.getHeightAt(aheadX, aheadZ) < DEEP_WATER_LEVEL) {
+      const gx =
+        terrain.getHeightAt(aheadX + 2.0, aheadZ) -
+        terrain.getHeightAt(aheadX - 2.0, aheadZ);
+      const gz =
+        terrain.getHeightAt(aheadX, aheadZ + 2.0) -
+        terrain.getHeightAt(aheadX, aheadZ - 2.0);
+      const gLen = Math.hypot(gx, gz);
+      if (gLen > 0.001) {
+        steerX += (gx / gLen) * 2.8;
+        steerZ += (gz / gLen) * 2.8;
+      } else {
+        steerX = -steerX;
+        steerZ = -steerZ;
+      }
+    }
+
     // 2. Gentle open-world biome drift only beyond the wide ecosystem radius
     const distFromCenter = Math.sqrt(
       creature.x * creature.x + creature.z * creature.z
@@ -150,7 +173,7 @@ export class MovementSystem {
     let nextX = creature.x + creature.vx * dt;
     let nextZ = creature.z + creature.vz * dt;
 
-    // Soft collision resolve so packmates and herd members never overlap on top of each other
+    // Soft collision resolve + deep-water crossing barrier
     if (allyGrid && this.nearbyAllies.length > 0) {
       const minSep = 1.65;
       for (let i = 0; i < this.nearbyAllies.length; i++) {
@@ -175,10 +198,65 @@ export class MovementSystem {
       }
     }
 
-    creature.x = nextX;
-    creature.z = nextZ;
-    creature.y = terrain.getHeightAt(nextX, nextZ);
+    const constrained = this.enforceDeepWaterBarrier(
+      creature,
+      creature.x,
+      creature.z,
+      nextX,
+      nextZ,
+      terrain
+    );
+    creature.x = constrained.x;
+    creature.z = constrained.z;
+    creature.y = constrained.y;
     creature.stridePhase += creature.speed * dt * 1.45;
+  }
+
+  private enforceDeepWaterBarrier(
+    creature: CreatureEntity,
+    prevX: number,
+    prevZ: number,
+    nextX: number,
+    nextZ: number,
+    terrain: TerrainGenerator
+  ): { x: number; y: number; z: number } {
+    const hNext = terrain.getHeightAt(nextX, nextZ);
+    if (hNext >= DEEP_WATER_LEVEL) {
+      return { x: nextX, y: hNext, z: nextZ };
+    }
+
+    // Slide cleanly along river/lake shore if either axis keeps dry footing
+    const hSlideX = terrain.getHeightAt(nextX, prevZ);
+    if (hSlideX >= DEEP_WATER_LEVEL) {
+      return { x: nextX, y: hSlideX, z: prevZ };
+    }
+    const hSlideZ = terrain.getHeightAt(prevX, nextZ);
+    if (hSlideZ >= DEEP_WATER_LEVEL) {
+      return { x: prevX, y: hSlideZ, z: nextZ };
+    }
+
+    // Push slightly toward shallower bank & reverse wander angle along shore
+    const prevY = terrain.getHeightAt(prevX, prevZ);
+    const gx =
+      terrain.getHeightAt(prevX + 1.5, prevZ) -
+      terrain.getHeightAt(prevX - 1.5, prevZ);
+    const gz =
+      terrain.getHeightAt(prevX, prevZ + 1.5) -
+      terrain.getHeightAt(prevX, prevZ - 1.5);
+    const gLen = Math.hypot(gx, gz);
+    if (prevY < DEEP_WATER_LEVEL && gLen > 0.001) {
+      const nudgedX = prevX + (gx / gLen) * 0.35;
+      const nudgedZ = prevZ + (gz / gLen) * 0.35;
+      const ny = terrain.getHeightAt(nudgedX, nudgedZ);
+      creature.wanderAngle = Math.atan2(gx, gz);
+      return { x: nudgedX, y: ny, z: nudgedZ };
+    }
+
+    if (gLen > 0.001) {
+      creature.wanderAngle = Math.atan2(gx, gz);
+    }
+    creature.speed *= 0.45;
+    return { x: prevX, y: prevY, z: prevZ };
   }
 
   /**
@@ -310,11 +388,19 @@ export class MovementSystem {
       }
     }
 
+    const constrained = this.enforceDeepWaterBarrier(
+      creature,
+      creature.x,
+      creature.z,
+      nextX,
+      nextZ,
+      terrain
+    );
     creature.vx = Math.sin(creature.heading) * creature.speed;
     creature.vz = Math.cos(creature.heading) * creature.speed;
-    creature.x = nextX;
-    creature.z = nextZ;
-    creature.y = terrain.getHeightAt(nextX, nextZ);
+    creature.x = constrained.x;
+    creature.z = constrained.z;
+    creature.y = constrained.y;
     creature.stridePhase += Math.abs(creature.speed) * dt * 1.45;
   }
 }

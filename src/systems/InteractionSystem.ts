@@ -5,13 +5,20 @@ import {
   evaluateBrain,
   type BrainEvaluation,
 } from '../genetics/NeuralBrain';
-import type { CreatureEntity, PlantEntity, SleepSite } from '../types/organism';
+import type {
+  CarcassEntity,
+  CreatureEntity,
+  PlantEntity,
+  SleepSite,
+  SpatialItem,
+} from '../types/organism';
 import type { PingBeacon } from '../types/simulation';
 
 export interface InteractionCounters {
   eatenPlants: number;
   preyCaught: number;
   playerScored: number;
+  kills?: { prey: CreatureEntity; killer: CreatureEntity }[];
 }
 
 export interface SteeringIntent {
@@ -22,9 +29,15 @@ export interface SteeringIntent {
 export interface NeuralEnvCue {
   climateStress: number; // 0..1
   nightFactor?: number;  // 0..1
+  elapsedTime?: number;
   sleepSiteGrid?: SpatialGrid<SleepSite> | null;
+  waterSpotGrid?: SpatialGrid<SpatialItem> | null;
   isInTallGrass?: ((x: number, z: number) => boolean) | null;
   onNeedDen?: ((creature: CreatureEntity) => SleepSite | null) | null;
+  carcassGrid?: SpatialGrid<CarcassEntity> | null;
+  findCarcassById?: ((id: number) => CarcassEntity | null) | null;
+  dropCarcassAt?: ((carcass: CarcassEntity, x: number, z: number) => void) | null;
+  findHungryFamily?: ((hunter: CreatureEntity) => CreatureEntity | null) | null;
 }
 
 const DEFAULT_ENV_CUE: NeuralEnvCue = { climateStress: 0.1 };
@@ -36,12 +49,13 @@ function clamp(v: number, min: number, max: number): number {
 
 /**
  * Evaluates sensory queries, 8->6->4 evolving neural network decisions,
- * timed grazing, pack hunting, multi-bite combat, injury slow-down, and
- * angle-based escape mechanics.
+ * timed grazing, lakeside drinking, distributed herd regrouping, pack hunting,
+ * and fallen-carcass delivery.
  */
 export class InteractionSystem {
   private readonly nearbyPackmates: CreatureEntity[] = [];
   private readonly nearbyHerds: CreatureEntity[] = [];
+  private readonly nearbyPlants: PlantEntity[] = [];
   private readonly sensoryScratch = new Float32Array(BRAIN_INPUT_COUNT);
   private readonly brainOut: BrainEvaluation = {
     explore: 0,
@@ -86,13 +100,43 @@ export class InteractionSystem {
         return dx * dx + dz * dz <= camoDetectSq;
       }
     );
-    const nearestPlant = plantGrid.findNearest(
+    herbivoreGrid.queryRadius(herbivore.x, herbivore.z, 26, this.nearbyHerds);
+
+    // Choose an uncrowded bush/grass patch so the herd fans out instead of all crowding 1 plant
+    let chosenPlant: PlantEntity | null = null;
+    let chosenPlantDistSq = Infinity;
+    let bestPlantScore = Infinity;
+    plantGrid.queryRadius(
       herbivore.x,
       herbivore.z,
       herbivore.visionRange,
-      (p) => p.available
+      this.nearbyPlants
     );
-    herbivoreGrid.queryRadius(herbivore.x, herbivore.z, 24, this.nearbyHerds);
+    for (let i = 0; i < this.nearbyPlants.length; i++) {
+      const p = this.nearbyPlants[i];
+      if (!p.available) continue;
+      const dSq = (p.x - herbivore.x) ** 2 + (p.z - herbivore.z) ** 2;
+      let penalty = 0;
+      for (let j = 0; j < this.nearbyHerds.length; j++) {
+        const other = this.nearbyHerds[j];
+        if (!other.alive || other.id === herbivore.id) continue;
+        if (other.grazingPlantId === p.id || other.targetId === p.id) {
+          penalty += 18 * 18;
+        } else {
+          const pdSq = (other.x - p.x) ** 2 + (other.z - p.z) ** 2;
+          if (pdSq < 2.8 * 2.8) penalty += 10 * 10;
+        }
+      }
+      const score = dSq + penalty;
+      if (score < bestPlantScore) {
+        bestPlantScore = score;
+        chosenPlant = p;
+        chosenPlantDistSq = dSq;
+      }
+    }
+    const nearestPlant = chosenPlant
+      ? { item: chosenPlant, distanceSq: chosenPlantDistSq }
+      : null;
 
     let herdAllies = 0;
     let mateNearScore = 0;
@@ -262,7 +306,6 @@ export class InteractionSystem {
       };
     }
 
-    // 2. Foraging check modulated by neural forage drive & effort
     const effortCruise = clamp(
       0.86 +
         this.brainOut.effort * 0.2 -
@@ -270,6 +313,18 @@ export class InteractionSystem {
       0.72,
       1.16
     );
+
+    // 2. Hydration priority when genuinely thirsty: seek nearest river/lake shore to drink
+    if (herbivore.thirst >= 58 || (herbivore.state === 'drink' && herbivore.thirst > 12)) {
+      const drinkIntent = this.evaluateDrinkIntent(herbivore, envCue, dt);
+      if (drinkIntent) {
+        herbivore.grazingProgress = 0;
+        herbivore.grazingPlantId = null;
+        return drinkIntent;
+      }
+    }
+
+    // 3. Foraging check modulated by neural forage drive & effort
     const forageDrive =
       hungerNorm * 0.82 +
       (1 - energyNorm) * 0.42 +
@@ -314,7 +369,7 @@ export class InteractionSystem {
     herbivore.grazingProgress = 0;
     herbivore.grazingPlantId = null;
 
-    // 3. Optional Keeper herd-lure ping attraction
+    // 3b. Keeper herd-lure ping attraction
     if (ping && ping.remaining > 0) {
       const dx = ping.x - herbivore.x;
       const dz = ping.z - herbivore.z;
@@ -391,7 +446,7 @@ export class InteractionSystem {
     herbivore.sleepTimer = 0;
     herbivore.sleepSiteId = null;
 
-    // 5. Rest vs Explore decided by neural energy-conservation drive
+    // 5. Evenly distributed herd foraging + periodic herd regrouping
     if (
       energyNorm < 0.48 &&
       hungerNorm < 0.52 &&
@@ -410,13 +465,84 @@ export class InteractionSystem {
 
     herbivore.state = 'wander';
     herbivore.targetId = null;
+    herbivore.wanderAngle += rng.range(-1.4, 1.4) * dt;
+
+    // Cyclic herd rhythm: spread evenly across meadows while grazing, then periodically regroup
+    const herdPhase = Math.sin(
+      (envCue.elapsedTime ?? 0) * 0.085 + herbivore.speciesKind.length * 0.7
+    );
+    const regroupNow = herdPhase > 0.45 || nightFactor > 0.48;
+
+    let spreadX = 0;
+    let spreadZ = 0;
+    let groupSumX = 0;
+    let groupSumZ = 0;
+    let sameSpeciesNear = 0;
+
+    for (let i = 0; i < this.nearbyHerds.length; i++) {
+      const other = this.nearbyHerds[i];
+      if (
+        !other.alive ||
+        other.id === herbivore.id ||
+        other.speciesKind !== herbivore.speciesKind
+      ) {
+        continue;
+      }
+      sameSpeciesNear++;
+      groupSumX += other.x;
+      groupSumZ += other.z;
+      const dx = herbivore.x - other.x;
+      const dz = herbivore.z - other.z;
+      const dSq = dx * dx + dz * dz;
+      const desiredSpacing = regroupNow ? 5.2 : 11.5;
+      if (dSq > 0.001 && dSq < desiredSpacing * desiredSpacing) {
+        const d = Math.sqrt(dSq);
+        const w = (desiredSpacing - d) / desiredSpacing;
+        spreadX += (dx / d) * w;
+        spreadZ += (dz / d) * w;
+      }
+    }
+
+    if (regroupNow && sameSpeciesNear > 0) {
+      const cx = groupSumX / sameSpeciesNear;
+      const cz = groupSumZ / sameSpeciesNear;
+      const cdx = cx - herbivore.x;
+      const cdz = cz - herbivore.z;
+      const cDistSq = cdx * cdx + cdz * cdz;
+      if (cDistSq > 9.5 * 9.5) {
+        const groupHeading = Math.atan2(cdx, cdz);
+        const bx =
+          Math.sin(herbivore.wanderAngle) * 0.48 +
+          Math.sin(groupHeading) * 0.52 +
+          spreadX * 0.35;
+        const bz =
+          Math.cos(herbivore.wanderAngle) * 0.48 +
+          Math.cos(groupHeading) * 0.52 +
+          spreadZ * 0.35;
+        herbivore.wanderAngle = Math.atan2(bx, bz);
+        herbivore.brainDecision = 'Herd Regroup';
+        return {
+          desiredHeading: herbivore.wanderAngle,
+          targetSpeed: herbivore.maxSpeed * 0.62 * effortCruise,
+        };
+      }
+    } else if (Math.hypot(spreadX, spreadZ) > 0.08) {
+      const bx = Math.sin(herbivore.wanderAngle) * 0.65 + spreadX * 0.55;
+      const bz = Math.cos(herbivore.wanderAngle) * 0.65 + spreadZ * 0.55;
+      herbivore.wanderAngle = Math.atan2(bx, bz);
+      herbivore.brainDecision = 'Spread Graze';
+      return {
+        desiredHeading: herbivore.wanderAngle,
+        targetSpeed: herbivore.maxSpeed * 0.56 * effortCruise,
+      };
+    }
+
     herbivore.brainDecision = 'Explore';
-    herbivore.wanderAngle += rng.range(-1.6, 1.6) * dt;
     return {
       desiredHeading: herbivore.wanderAngle,
       targetSpeed:
         herbivore.maxSpeed *
-        (herbivore.injuredTimer > 0 ? 0.42 : 0.52 * effortCruise),
+        (herbivore.injuredTimer > 0 ? 0.42 : 0.54 * effortCruise),
     };
   }
 
@@ -595,6 +721,97 @@ export class InteractionSystem {
     }
     carnivore.sleepTimer = 0;
     carnivore.sleepSiteId = null;
+
+    // Drink at nearest lake/river shoreline when thirsty and not in active combat
+    if (!directPrey || directPrey.distanceSq > 14 * 14) {
+      const carnDrink = this.evaluateDrinkIntent(carnivore, envCue, dt);
+      if (carnDrink) return carnDrink;
+    }
+
+    // Carrying a hunted carcass: bring it home to partner/child or drop it to feed
+    if (carnivore.carryingCarcassId !== null) {
+      const carried = envCue.findCarcassById?.(carnivore.carryingCarcassId) ?? null;
+      if (!carried || carried.nutrition <= 0) {
+        carnivore.carryingCarcassId = null;
+      } else {
+        const familyRecipient = envCue.findHungryFamily?.(carnivore) ?? null;
+        if (familyRecipient) {
+          const dx = familyRecipient.x - carnivore.x;
+          const dz = familyRecipient.z - carnivore.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > 3.2 * 3.2) {
+            carnivore.state = 'hunt';
+            carnivore.targetId = familyRecipient.id;
+            carnivore.brainDecision = 'Carry Kill to Family';
+            return {
+              desiredHeading: Math.atan2(dx, dz),
+              targetSpeed: carnivore.maxSpeed * 0.84,
+            };
+          }
+        }
+        envCue.dropCarcassAt?.(carried, carnivore.x, carnivore.z);
+        carnivore.carryingCarcassId = null;
+      }
+    }
+
+    // Nearby fallen carcass: eat bites from it or pick it up to carry to hungry mate/child
+    if (envCue.carcassGrid) {
+      const carcassHit = envCue.carcassGrid.findNearest(
+        carnivore.x,
+        carnivore.z,
+        44,
+        (c) => c.carrierId === null && c.nutrition > 0
+      );
+      if (carcassHit) {
+        const carcass = carcassHit.item;
+        const dx = carcass.x - carnivore.x;
+        const dz = carcass.z - carnivore.z;
+        if (carcassHit.distanceSq <= 2.9 * 2.9) {
+          const hungryFamily = envCue.findHungryFamily?.(carnivore) ?? null;
+          const familyFar =
+            hungryFamily !== null &&
+            (hungryFamily.x - carnivore.x) ** 2 +
+              (hungryFamily.z - carnivore.z) ** 2 >
+              12 * 12;
+          if (familyFar && carnivore.hunger < 62) {
+            carcass.carrierId = carnivore.id;
+            carnivore.carryingCarcassId = carcass.id;
+            carnivore.state = 'hunt';
+            carnivore.brainDecision = 'Carry Kill to Family';
+            return {
+              desiredHeading: Math.atan2(
+                hungryFamily!.x - carnivore.x,
+                hungryFamily!.z - carnivore.z
+              ),
+              targetSpeed: carnivore.maxSpeed * 0.84,
+            };
+          }
+          if (
+            carnivore.hunger > 12 ||
+            carnivore.energy < carnivore.maxEnergy * 0.9
+          ) {
+            this.eatCarcassStep(carnivore, carcass, dt);
+            return {
+              desiredHeading: Math.atan2(dx, dz),
+              targetSpeed: 0,
+            };
+          }
+        } else if (
+          (carnivore.hunger > 20 || envCue.findHungryFamily?.(carnivore)) &&
+          (!directPrey ||
+            directPrey.distanceSq > 16 * 16 ||
+            carnivore.hunger > 45)
+        ) {
+          carnivore.state = 'seekFood';
+          carnivore.targetId = carcass.id;
+          carnivore.brainDecision = 'Seek Kill';
+          return {
+            desiredHeading: Math.atan2(dx, dz),
+            targetSpeed: carnivore.maxSpeed * 0.78,
+          };
+        }
+      }
+    }
 
     if (isSatiated) {
       carnivore.state = 'rest';
@@ -982,41 +1199,27 @@ export class InteractionSystem {
       prey.speed = 0;
       prey.injuredTimer = 0;
       prey.deathCause = `Killed by ${carnivore.speciesName}`;
+      if (counters.kills) {
+        counters.kills.push({ prey, killer: carnivore });
+      }
 
-      // Share kill food with nearby same-pack hunters
-      const packSharers: CreatureEntity[] = [];
+      // Immediate small adrenaline/first-bite recovery; the bulk remains in the fallen body
+      carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 16);
+      carnivore.hunger = Math.max(0, carnivore.hunger - 12);
       for (let i = 0; i < nearbyPackmates.length; i++) {
         const mate = nearbyPackmates[i];
         if (!mate.alive || mate.id === carnivore.id) continue;
         if (mate.packId !== carnivore.packId) continue;
-        const dx = mate.x - prey.x;
-        const dz = mate.z - prey.z;
-        if (dx * dx + dz * dz <= 32 * 32) {
-          packSharers.push(mate);
+        if (mate.targetId === prey.id) {
+          mate.targetId = null;
         }
-      }
-
-      if (packSharers.length > 0) {
-        carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 58);
-        carnivore.hunger = Math.max(0, carnivore.hunger - 52);
-        for (let i = 0; i < packSharers.length; i++) {
-          const mate = packSharers[i];
-          mate.energy = Math.min(mate.maxEnergy, mate.energy + 36);
-          mate.hunger = Math.max(0, mate.hunger - 32);
-          if (mate.targetId === prey.id) {
-            mate.targetId = null;
-          }
-        }
-      } else {
-        carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 82);
-        carnivore.hunger = Math.max(0, carnivore.hunger - 70);
       }
 
       carnivore.dashTimer = 0;
       carnivore.hasteTimer = 0;
       carnivore.recoveryTimer = 0;
       carnivore.biteCooldown = 1.5;
-      carnivore.state = 'rest';
+      carnivore.state = 'seekFood';
       carnivore.targetId = null;
       counters.preyCaught += 1;
       return true;
@@ -1030,11 +1233,74 @@ export class InteractionSystem {
     prey.grazingProgress = 0;
     prey.grazingPlantId = null;
 
-    carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 22);
-    carnivore.hunger = Math.max(0, carnivore.hunger - 16);
+    carnivore.energy = Math.min(carnivore.maxEnergy, carnivore.energy + 12);
+    carnivore.hunger = Math.max(0, carnivore.hunger - 8);
     carnivore.dashTimer = 0;
     carnivore.recoveryTimer = 0.5;
     carnivore.biteCooldown = 2.1;
     return false;
+  }
+
+  /**
+   * Laps water at a river/lake edge, replenishing hydration.
+   */
+  drinkWaterStep(creature: CreatureEntity, dt: number): void {
+    creature.state = 'drink';
+    creature.thirst = Math.max(0, creature.thirst - 44 * dt);
+    creature.energy = Math.min(creature.maxEnergy, creature.energy + 2.8 * dt);
+    creature.brainDecision = 'Drink Water';
+  }
+
+  private evaluateDrinkIntent(
+    creature: CreatureEntity,
+    envCue: NeuralEnvCue,
+    dt: number
+  ): SteeringIntent | null {
+    if (!envCue.waterSpotGrid) return null;
+    const isDrinking = creature.state === 'drink' && creature.thirst > 10;
+    if (!isDrinking && creature.thirst < 58) return null;
+
+    const spotHit = envCue.waterSpotGrid.findNearest(creature.x, creature.z, 110);
+    if (!spotHit) return null;
+
+    const spot = spotHit.item;
+    const dx = spot.x - creature.x;
+    const dz = spot.z - creature.z;
+    const drinkRadiusSq = 4.6 * 4.6;
+    if (spotHit.distanceSq <= drinkRadiusSq) {
+      this.drinkWaterStep(creature, dt);
+      creature.targetId = spot.id;
+      return {
+        desiredHeading: Math.atan2(dx, dz),
+        targetSpeed: 0,
+      };
+    }
+
+    creature.state = 'seekFood';
+    creature.targetId = spot.id;
+    creature.brainDecision = 'Seek Water';
+    return {
+      desiredHeading: Math.atan2(dx, dz),
+      targetSpeed: creature.maxSpeed * 0.72,
+    };
+  }
+
+  /**
+   * Feeds progressively from a fallen prey carcass on the ground.
+   */
+  eatCarcassStep(
+    eater: CreatureEntity,
+    carcass: CarcassEntity,
+    dt: number,
+    rate = 1.0
+  ): void {
+    const biteAmt = Math.min(carcass.nutrition, 36 * rate * dt);
+    if (biteAmt <= 0) return;
+    carcass.nutrition = Math.max(0, carcass.nutrition - biteAmt);
+    eater.energy = Math.min(eater.maxEnergy, eater.energy + biteAmt * 0.92);
+    eater.hunger = Math.max(0, eater.hunger - biteAmt * 0.85);
+    eater.health = Math.min(eater.maxHealth, eater.health + biteAmt * 0.08);
+    eater.state = 'graze';
+    eater.brainDecision = 'Eating Kill';
   }
 }

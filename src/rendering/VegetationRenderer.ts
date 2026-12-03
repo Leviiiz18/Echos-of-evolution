@@ -7,7 +7,10 @@ import {
   MAX_SLEEP_SITES,
   type EnvironmentSystem,
 } from '../world/EnvironmentSystem';
-import type { TerrainGenerator } from '../world/TerrainGenerator';
+import {
+  WATER_LEVEL,
+  type TerrainGenerator,
+} from '../world/TerrainGenerator';
 import type { AtmosphereModifiers } from '../world/WeatherSystem';
 import { applyWindSway, createWindUniforms } from './WindShader';
 
@@ -164,11 +167,17 @@ export class VegetationRenderer {
   private broadLowMesh: THREE.InstancedMesh | null = null;
   private broadHighMesh: THREE.InstancedMesh | null = null;
 
+  private willowTrunkMesh: THREE.InstancedMesh | null = null;
+  private willowCanopyMesh: THREE.InstancedMesh | null = null;
+  private willowDrapesMesh: THREE.InstancedMesh | null = null;
+
   private cactusStemMesh: THREE.InstancedMesh | null = null;
   private cactusArmLMesh: THREE.InstancedMesh | null = null;
   private cactusArmRMesh: THREE.InstancedMesh | null = null;
 
   private rockMesh: THREE.InstancedMesh | null = null;
+  private lilyPadMesh: THREE.InstancedMesh | null = null;
+  private lilyFlowerMesh: THREE.InstancedMesh | null = null;
   private shortGrassMesh: THREE.InstancedMesh | null = null;
   private tallGrassMesh: THREE.InstancedMesh | null = null;
   private plantLeafMesh: THREE.InstancedMesh | null = null;
@@ -361,6 +370,45 @@ export class VegetationRenderer {
       });
       this.cactusArmRMesh = this.createInstanced(armRGeom, armRMat, maxTrees);
 
+      // 1d. Weeping Willows (gnarled trunk + dome crown + swaying hanging curtains)
+      const wTrunkGeom = new THREE.CylinderGeometry(0.28, 0.48, 2.5, 8);
+      wTrunkGeom.translate(0, 1.25, 0);
+      const wTrunkMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.96,
+      });
+      applyWindSway(wTrunkMat, this.windUniforms, treeWind);
+      this.willowTrunkMesh = this.createInstanced(wTrunkGeom, wTrunkMat, maxTrees);
+
+      const wCanopyGeom = new THREE.DodecahedronGeometry(2.1, 1);
+      wCanopyGeom.scale(1.18, 0.72, 1.18);
+      wCanopyGeom.translate(0, 3.35, 0);
+      const wCanopyMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.foliageTex,
+        roughness: 0.85,
+        flatShading: true,
+      });
+      applyWindSway(wCanopyMat, this.windUniforms, treeWind);
+      this.willowCanopyMesh = this.createInstanced(wCanopyGeom, wCanopyMat, maxTrees);
+
+      const wDrapesGeom = new THREE.CylinderGeometry(1.9, 2.38, 2.45, 12, 1, true);
+      wDrapesGeom.translate(0, 2.0, 0);
+      const wDrapesMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.foliageTex,
+        roughness: 0.88,
+        side: THREE.DoubleSide,
+      });
+      applyWindSway(wDrapesMat, this.windUniforms, {
+        anchorY: 3.1,
+        amplitude: 0.18,
+        frequency: 1.9,
+        spatialScale: 0.1,
+        heightPower: 1.2,
+      });
+      this.willowDrapesMesh = this.createInstanced(wDrapesGeom, wDrapesMat, maxTrees);
+
       this.group.add(
         this.coniferTrunkMesh,
         this.coniferLowMesh,
@@ -369,10 +417,51 @@ export class VegetationRenderer {
         this.broadTrunkMesh,
         this.broadLowMesh,
         this.broadHighMesh,
+        this.willowTrunkMesh,
+        this.willowCanopyMesh,
+        this.willowDrapesMesh,
         this.cactusStemMesh,
         this.cactusArmLMesh,
         this.cactusArmRMesh
       );
+    }
+
+    // 1e. Floating River/Lake Lily Pads & Lotus Flowers
+    {
+      const maxLilies = totalChunks * 28;
+      const padGeom = new THREE.CylinderGeometry(
+        0.42,
+        0.42,
+        0.025,
+        11,
+        1,
+        false,
+        0,
+        Math.PI * 1.82
+      );
+      padGeom.translate(0, 0.02, 0);
+      const padMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: this.foliageTex,
+        roughness: 0.65,
+      });
+      this.lilyPadMesh = this.createInstanced(padGeom, padMat, maxLilies, false);
+
+      const flowerGeom = new THREE.ConeGeometry(0.14, 0.16, 6);
+      flowerGeom.rotateX(Math.PI);
+      flowerGeom.translate(0, 0.09, 0);
+      const flowerMat = new THREE.MeshStandardMaterial({
+        color: 0xfad4e4,
+        roughness: 0.45,
+        flatShading: true,
+      });
+      this.lilyFlowerMesh = this.createInstanced(
+        flowerGeom,
+        flowerMat,
+        maxLilies,
+        false
+      );
+      this.group.add(this.lilyPadMesh, this.lilyFlowerMesh);
     }
 
     // 2. Rocks
@@ -475,47 +564,41 @@ export class VegetationRenderer {
     this.group.add(this.plantLeafMesh, this.plantBerryMesh);
     this.syncPlants(env.plants);
 
-    // 5. Animal Sleeping Groves & 3D Sheltered Dens
+    // 5. Natural Habitat Sleeping Grounds & Rocky Outcrop Dens (organic, no artificial rings)
     {
       const cap = Math.max(MAX_SLEEP_SITES, env.sleepSites.length);
-      const bedGeom = new THREE.CylinderGeometry(2.2, 2.5, 0.14, 14);
-      bedGeom.translate(0, 0.06, 0);
+      // Soft irregular mossy / trampled loam bedding patch
+      const bedGeom = new THREE.DodecahedronGeometry(1.9, 1);
+      bedGeom.scale(1.12, 0.11, 1.04);
+      bedGeom.translate(0, 0.04, 0);
       const bedMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: this.foliageTex,
-        roughness: 0.94,
+        roughness: 0.95,
+        flatShading: true,
       });
       this.sleepBedMesh = this.createInstanced(bedGeom, bedMat, cap, false);
 
-      const rimGeom = new THREE.TorusGeometry(2.55, 0.28, 6, 16);
-      rimGeom.rotateX(Math.PI / 2);
-      rimGeom.translate(0, 0.14, 0);
-      const rimMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.92,
-        flatShading: true,
-      });
-      this.sleepRimMesh = this.createInstanced(rimGeom, rimMat, cap, true);
-
-      // Rock/earth den overhang hood covering the rear half of a den
-      const roofGeom = new THREE.SphereGeometry(
-        2.65,
-        10,
-        7,
-        0,
-        Math.PI * 1.15,
-        0,
-        Math.PI * 0.52
-      );
-      roofGeom.scale(1.12, 0.72, 1.05);
-      roofGeom.rotateY(Math.PI * 0.425);
-      roofGeom.translate(0, 0.04, -0.35);
-      const roofMat = new THREE.MeshStandardMaterial({
+      // Volumetric low-poly boulders clustered in a natural crescent behind dens / groves
+      const boulderGeom = new THREE.DodecahedronGeometry(1.02, 1);
+      boulderGeom.scale(1.15, 0.84, 1.0);
+      boulderGeom.translate(0, 0.42, 0);
+      const boulderMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.9,
         flatShading: true,
       });
-      this.sleepRoofMesh = this.createInstanced(roofGeom, roofMat, cap, true);
+      this.sleepRimMesh = this.createInstanced(boulderGeom, boulderMat, cap * 4, true);
+
+      // Solid rocky capstone / mossy hollow bank resting atop rear boulders
+      const capGeom = new THREE.DodecahedronGeometry(1.45, 1);
+      capGeom.scale(1.38, 0.48, 0.95);
+      const capMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.92,
+        flatShading: true,
+      });
+      this.sleepRoofMesh = this.createInstanced(capGeom, capMat, cap, true);
 
       this.group.add(this.sleepBedMesh, this.sleepRimMesh, this.sleepRoofMesh);
       this.syncSleepSites(env.sleepSites);
@@ -527,50 +610,134 @@ export class VegetationRenderer {
     if (sites.length === this.lastSleepSiteCount) return;
     this.lastSleepSiteCount = sites.length;
 
+    let boulderIdx = 0;
     for (let i = 0; i < sites.length; i++) {
       const s = sites[i];
       const baseScale = s.radius / 4.2;
-      this.dummy.position.set(s.x, s.y - 0.02, s.z);
-      this.dummy.rotation.set(0, s.id * 1.1, 0);
+      const yaw = (s.id * 1.73) % (Math.PI * 2);
+      const cos = Math.cos(yaw);
+      const sin = Math.sin(yaw);
+      const def = BIOME_DEFINITIONS[s.biome];
+
+      // Natural soft bedding patch blending with the terrain
+      this.dummy.position.set(s.x, s.y - 0.01, s.z);
+      this.dummy.rotation.set(0, yaw, 0);
       this.dummy.scale.setScalar(baseScale);
       this.dummy.updateMatrix();
       this.sleepBedMesh.setMatrixAt(i, this.dummy.matrix);
-      this.sleepRimMesh.setMatrixAt(i, this.dummy.matrix);
 
-      if (s.kind === 'den') {
-        this.dummy.scale.setScalar(baseScale * 1.04);
+      if (s.kind === 'den' || s.kind === 'cave') {
+        const isCave = s.kind === 'cave';
+        this.color.setRGB(
+          def.groundLowColor[0] * (isCave ? 0.52 : 0.65) + 0.2,
+          def.groundLowColor[1] * (isCave ? 0.49 : 0.62) + 0.16,
+          def.groundLowColor[2] * (isCave ? 0.46 : 0.58) + 0.1
+        );
+        this.sleepBedMesh.setColorAt(i, this.color);
+
+        // 4 boulders arcing around a cave entrance or 3 around a rock den
+        const offsets: [number, number, number, number][] = isCave
+          ? [
+              [-1.9, -0.45, 1.38, 0.6],
+              [-0.85, -1.75, 1.56, 0.25],
+              [0.95, -1.7, 1.52, -0.35],
+              [1.92, -0.4, 1.34, -0.65],
+            ]
+          : [
+              [-1.55, -0.75, 1.08, 0.45],
+              [0.0, -1.65, 1.32, 0.12],
+              [1.55, -0.7, 1.04, -0.5],
+            ];
+        for (let b = 0; b < offsets.length; b++) {
+          const [ox, oz, sc, rot] = offsets[b];
+          const wx = s.x + (ox * cos - oz * sin) * baseScale;
+          const wz = s.z + (ox * sin + oz * cos) * baseScale;
+          this.dummy.position.set(wx, s.y - 0.1, wz);
+          this.dummy.rotation.set(0.14 * b, yaw + rot, 0.08 * (b - 1));
+          this.dummy.scale.setScalar(baseScale * sc);
+          this.dummy.updateMatrix();
+          this.sleepRimMesh.setMatrixAt(boulderIdx, this.dummy.matrix);
+
+          const shade = (isCave ? 0.78 : 0.88) + b * 0.06;
+          this.color.setRGB(
+            def.rockColor[0] * shade,
+            def.rockColor[1] * shade,
+            def.rockColor[2] * shade
+          );
+          this.sleepRimMesh.setColorAt(boulderIdx, this.color);
+          boulderIdx++;
+        }
+
+        // Solid overhanging rock ledge / cliff arch resting atop back boulders
+        const capX = s.x + (0 * cos - (isCave ? -1.25 : -1.18) * sin) * baseScale;
+        const capZ = s.z + (0 * sin + (isCave ? -1.25 : -1.18) * cos) * baseScale;
+        this.dummy.position.set(
+          capX,
+          s.y + (isCave ? 1.48 : 1.05) * baseScale,
+          capZ
+        );
+        this.dummy.rotation.set(0.18, yaw, 0.05);
+        this.dummy.scale.setScalar(baseScale * (isCave ? 1.45 : 1.12));
         this.dummy.updateMatrix();
         this.sleepRoofMesh.setMatrixAt(i, this.dummy.matrix);
-
-        this.color.setHex(0x524535);
-        this.sleepBedMesh.setColorAt(i, this.color);
-        this.color.setHex(0x6c655c);
-        this.sleepRimMesh.setColorAt(i, this.color);
-        const def = BIOME_DEFINITIONS[s.biome];
         this.color.setRGB(
-          def.rockColor[0] * 0.92,
-          def.rockColor[1] * 0.92,
-          def.rockColor[2] * 0.92
+          def.rockColor[0] * (isCave ? 0.86 : 0.96),
+          def.rockColor[1] * (isCave ? 0.86 : 0.96),
+          def.rockColor[2] * (isCave ? 0.86 : 0.96)
         );
         this.sleepRoofMesh.setColorAt(i, this.color);
       } else {
-        // Open mossy sleeping grove (low shrubby/stone windbreak on the back rim)
-        this.dummy.scale.set(baseScale * 0.72, baseScale * 0.32, baseScale * 0.72);
+        // Natural mossy grass / woodland nesting spot with small scattered fieldstones & shrub bank
+        this.color.setRGB(
+          def.grassColor[0] * 0.65 + 0.2,
+          def.grassColor[1] * 0.72 + 0.18,
+          def.grassColor[2] * 0.65 + 0.1
+        );
+        this.sleepBedMesh.setColorAt(i, this.color);
+
+        const pebbleOffsets: [number, number, number][] = [
+          [-1.35, -1.15, 0.56],
+          [0.35, -1.55, 0.62],
+          [1.42, -0.85, 0.48],
+        ];
+        for (let b = 0; b < 3; b++) {
+          const [ox, oz, sc] = pebbleOffsets[b];
+          const wx = s.x + (ox * cos - oz * sin) * baseScale;
+          const wz = s.z + (ox * sin + oz * cos) * baseScale;
+          this.dummy.position.set(wx, s.y - 0.06, wz);
+          this.dummy.rotation.set(0.2, yaw + b * 0.9, 0.1);
+          this.dummy.scale.set(baseScale * sc, baseScale * sc * 0.68, baseScale * sc);
+          this.dummy.updateMatrix();
+          this.sleepRimMesh.setMatrixAt(boulderIdx, this.dummy.matrix);
+
+          this.color.setRGB(
+            def.rockColor[0] * 0.95,
+            def.rockColor[1] * 0.98,
+            def.rockColor[2] * 0.9
+          );
+          this.sleepRimMesh.setColorAt(boulderIdx, this.color);
+          boulderIdx++;
+        }
+
+        // Low mossy root/fern cushion along back edge
+        const bankX = s.x + (0 * cos - -1.35 * sin) * baseScale;
+        const bankZ = s.z + (0 * sin + -1.35 * cos) * baseScale;
+        this.dummy.position.set(bankX, s.y + 0.2 * baseScale, bankZ);
+        this.dummy.rotation.set(0.1, yaw, 0);
+        this.dummy.scale.set(baseScale * 0.9, baseScale * 0.45, baseScale * 0.72);
         this.dummy.updateMatrix();
         this.sleepRoofMesh.setMatrixAt(i, this.dummy.matrix);
-
-        this.color.setHex(0x889948);
-        this.sleepBedMesh.setColorAt(i, this.color);
-        this.color.setHex(0x5d4a35);
-        this.sleepRimMesh.setColorAt(i, this.color);
-        this.color.setHex(0x4c6b36);
+        this.color.setRGB(
+          def.canopyLowColor[0] * 0.85,
+          def.canopyLowColor[1] * 0.88,
+          def.canopyLowColor[2] * 0.78
+        );
         this.sleepRoofMesh.setColorAt(i, this.color);
       }
     }
-    this.commitGroup(
-      [this.sleepBedMesh, this.sleepRimMesh, this.sleepRoofMesh],
-      sites.length
-    );
+
+    this.commitGroup([this.sleepBedMesh, this.sleepRoofMesh], sites.length);
+    this.commitGroup([this.sleepRimMesh], boulderIdx);
   }
 
   /**
@@ -595,8 +762,11 @@ export class VegetationRenderer {
     const r = config.viewChunkRadius;
     let coniferIdx = 0;
     let broadIdx = 0;
+    let willowIdx = 0;
     let cactusIdx = 0;
     let rockIdx = 0;
+    let lilyPadIdx = 0;
+    let lilyFlowerIdx = 0;
     let shortGrassIdx = 0;
     let tallGrassIdx = 0;
 
@@ -610,6 +780,27 @@ export class VegetationRenderer {
           const v = t.colorVariation;
 
           if (
+            t.isWillow &&
+            this.willowTrunkMesh &&
+            this.willowCanopyMesh &&
+            this.willowDrapesMesh
+          ) {
+            this.dummy.position.set(t.x, t.y - 0.1, t.z);
+            this.dummy.rotation.set(0, t.rotationY, 0);
+            this.dummy.scale.setScalar(t.scale);
+            this.dummy.updateMatrix();
+            this.willowTrunkMesh.setMatrixAt(willowIdx, this.dummy.matrix);
+            this.willowCanopyMesh.setMatrixAt(willowIdx, this.dummy.matrix);
+            this.willowDrapesMesh.setMatrixAt(willowIdx, this.dummy.matrix);
+
+            this.color.setHex(0x4f3e2d).multiplyScalar(v);
+            this.willowTrunkMesh.setColorAt(willowIdx, this.color);
+            this.color.setHex(0x4c8c42).multiplyScalar(v);
+            this.willowCanopyMesh.setColorAt(willowIdx, this.color);
+            this.color.setHex(0x63a64e).multiplyScalar(v);
+            this.willowDrapesMesh.setColorAt(willowIdx, this.color);
+            willowIdx++;
+          } else if (
             def.treeStyle === 'cactus' &&
             this.cactusStemMesh &&
             this.cactusArmLMesh &&
@@ -740,6 +931,31 @@ export class VegetationRenderer {
           }
         }
 
+        if (this.lilyPadMesh && this.lilyFlowerMesh) {
+          for (let i = 0; i < props.lilyPads.length; i++) {
+            const lp = props.lilyPads[i];
+            this.dummy.position.set(lp.x, WATER_LEVEL + 0.015, lp.z);
+            this.dummy.rotation.set(0, lp.rotationY, 0);
+            this.dummy.scale.setScalar(lp.scale);
+            this.dummy.updateMatrix();
+            this.lilyPadMesh.setMatrixAt(lilyPadIdx, this.dummy.matrix);
+            this.color.setRGB(
+              0.22 + (lp.scale - 0.78) * 0.12,
+              0.56 + (lp.scale - 0.78) * 0.1,
+              0.26
+            );
+            this.lilyPadMesh.setColorAt(lilyPadIdx, this.color);
+            lilyPadIdx++;
+
+            if (lp.hasFlower) {
+              this.lilyFlowerMesh.setMatrixAt(lilyFlowerIdx, this.dummy.matrix);
+              this.color.setHex(lilyFlowerIdx % 3 === 0 ? 0xfff5f8 : 0xf6b8d0);
+              this.lilyFlowerMesh.setColorAt(lilyFlowerIdx, this.color);
+              lilyFlowerIdx++;
+            }
+          }
+        }
+
         for (let i = 0; i < props.grass.length; i++) {
           const g = props.grass[i];
           const def = BIOME_DEFINITIONS[g.biome];
@@ -783,10 +999,16 @@ export class VegetationRenderer {
       broadIdx
     );
     this.commitGroup(
+      [this.willowTrunkMesh, this.willowCanopyMesh, this.willowDrapesMesh],
+      willowIdx
+    );
+    this.commitGroup(
       [this.cactusStemMesh, this.cactusArmLMesh, this.cactusArmRMesh],
       cactusIdx
     );
     this.commitGroup([this.rockMesh], rockIdx);
+    this.commitGroup([this.lilyPadMesh], lilyPadIdx);
+    this.commitGroup([this.lilyFlowerMesh], lilyFlowerIdx);
     this.commitGroup([this.shortGrassMesh], shortGrassIdx);
     this.commitGroup([this.tallGrassMesh], tallGrassIdx);
   }
@@ -866,10 +1088,15 @@ export class VegetationRenderer {
       this.broadTrunkMesh,
       this.broadLowMesh,
       this.broadHighMesh,
+      this.willowTrunkMesh,
+      this.willowCanopyMesh,
+      this.willowDrapesMesh,
       this.cactusStemMesh,
       this.cactusArmLMesh,
       this.cactusArmRMesh,
       this.rockMesh,
+      this.lilyPadMesh,
+      this.lilyFlowerMesh,
       this.shortGrassMesh,
       this.tallGrassMesh,
       this.plantLeafMesh,
@@ -907,10 +1134,15 @@ export class VegetationRenderer {
     this.broadTrunkMesh = null;
     this.broadLowMesh = null;
     this.broadHighMesh = null;
+    this.willowTrunkMesh = null;
+    this.willowCanopyMesh = null;
+    this.willowDrapesMesh = null;
     this.cactusStemMesh = null;
     this.cactusArmLMesh = null;
     this.cactusArmRMesh = null;
     this.rockMesh = null;
+    this.lilyPadMesh = null;
+    this.lilyFlowerMesh = null;
     this.shortGrassMesh = null;
     this.tallGrassMesh = null;
     this.plantLeafMesh = null;

@@ -12,6 +12,7 @@ function clamp01(v: number): number {
 }
 
 export const WATER_LEVEL = 4.2;
+export const DEEP_WATER_LEVEL = WATER_LEVEL - 1.05; // Deeper water blocks animals from walking across rivers/lakes
 
 /**
  * Unbounded procedural 2D FBM terrain and climate generator.
@@ -74,12 +75,40 @@ export class TerrainGenerator {
   getClimateAt(x: number, z: number, height?: number): ClimateSample {
     const raw = this.getRawClimateAt(x, z);
     const h = height ?? this.getHeightAt(x, z);
-    const heightRatio = this.maxHeight > 0 ? h / this.maxHeight : 0;
-    const lapseCooling = Math.max(0, heightRatio - 0.45) * 0.36;
+    const heightRatio = this.maxHeight > 0 ? Math.min(1.15, h / this.maxHeight) : 0;
+    const lapseCooling = Math.max(0, heightRatio - 0.45) * 0.24;
     return {
       temperature: clamp01(raw.temperature - lapseCooling),
       moisture: raw.moisture,
     };
+  }
+
+  /**
+   * Returns 0..1 strength of meandering lowland/forest river channels at (x, z).
+   */
+  getRiverFactor(x: number, z: number): number {
+    const distFromOrigin = Math.hypot(x, z);
+    // Keep immediate spawn valley clear so starter animals never spawn submerged
+    if (distFromOrigin < 28) return 0;
+
+    const sx = x + this.offsetX;
+    const sz = z + this.offsetZ;
+    const warpA = (this.fbm(sx * 0.0065 + 41.2, sz * 0.0065 - 17.8, 2) - 0.5) * 48;
+    const warpB = (this.fbm(sx * 0.0065 - 88.4, sz * 0.0065 + 63.1, 2) - 0.5) * 48;
+
+    // Two broad winding river systems winding across forests and valleys
+    const chA = Math.abs(Math.sin((x + warpA) * 0.011 + Math.cos(z * 0.008) * 0.85));
+    const chB = Math.abs(Math.cos((z + warpB) * 0.01 + Math.sin(x * 0.0075) * 0.8));
+
+    const riverA = clamp01((0.165 - chA) / 0.165);
+    const riverB = clamp01((0.145 - chB) / 0.145);
+    const rawRiver = Math.max(riverA, riverB * 0.92);
+    if (rawRiver <= 0.01) return 0;
+
+    const rawClimate = this.getRawClimateAt(x, z);
+    const moistureAllow = clamp01((rawClimate.moisture - 0.24) / 0.26);
+    const originEase = clamp01((distFromOrigin - 28) / 36);
+    return clamp01(rawRiver * moistureAllow * originEase);
   }
 
   /**
@@ -90,13 +119,14 @@ export class TerrainGenerator {
     const sz = z + this.offsetZ;
 
     // Broad continental rolling hills & wide valleys
-    const macro = this.fbm(sx * 0.0055, sz * 0.0055, 3);
-    // Medium meadow undulations
-    const meso = this.fbm(sx * 0.017 + 19.3, sz * 0.017 - 11.7, 3);
-    // Subtle ridges in elevated regions
+    const macro = this.fbm(sx * 0.0052, sz * 0.0052, 3);
+    // Pronounced uneven undulations and knolls so land never looks like a flat plane
+    const meso = this.fbm(sx * 0.016 + 19.3, sz * 0.016 - 11.7, 3);
+    const knolls = this.fbm(sx * 0.038 + 71.2, sz * 0.038 - 52.8, 2);
+    // Sharp jagged mountain ridges across elevated regions
     const ridgeRaw =
-      1 - Math.abs(this.fbm(sx * 0.011 - 43.1, sz * 0.011 + 27.9, 2) * 2 - 1);
-    const ridge = ridgeRaw * ridgeRaw;
+      1 - Math.abs(this.fbm(sx * 0.0095 - 43.1, sz * 0.0095 + 27.9, 2) * 2 - 1);
+    const ridge = Math.pow(ridgeRaw, 1.75);
 
     // Gentle dunes in arid warm regions
     const rawClimate = this.getRawClimateAt(x, z);
@@ -104,32 +134,57 @@ export class TerrainGenerator {
       clamp01((rawClimate.temperature - 0.55) * 2.2) *
       clamp01((0.35 - rawClimate.moisture) * 3.0);
     const duneWave =
-      (Math.sin(sx * 0.065 + sz * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.2;
+      (Math.sin(sx * 0.065 + sz * 0.035 + meso * 3.2) * 0.5 + 0.5) * 2.8;
 
     const baseHeight =
-      (macro * this.maxHeight * 0.7 + meso * this.maxHeight * 0.26) *
-      this.reliefScale;
-    const highlandBlend = Math.max(0, (macro - 0.5) / 0.5);
-    // Keep the immediate origin clearing a gentle valley floor for starting herds
+      Math.max(
+        1.5,
+        (macro * this.maxHeight * 0.46 +
+          meso * this.maxHeight * 0.28 +
+          knolls * this.maxHeight * 0.14 -
+          1.4) *
+          this.reliefScale
+      );
+    const highlandBlend = Math.max(0, (macro - 0.42) / 0.58);
+    const alpineCrest = Math.pow(Math.max(0, (macro - 0.5) / 0.5), 1.3);
+    // Keep the immediate origin clearing passable while lifting nearby hills & distant mountains
     const distFromOrigin = Math.hypot(x, z);
-    const originValleyEase = clamp01((distFromOrigin - 24) / 80);
+    const originValleyEase = clamp01((distFromOrigin - 18) / 58);
     const mountainBoost =
-      ridge * highlandBlend * this.maxHeight * 0.7 * this.reliefScale * originValleyEase;
+      (ridge * highlandBlend * 0.85 + alpineCrest * (0.45 + ridge * 0.75)) *
+      this.maxHeight *
+      this.reliefScale *
+      originValleyEase;
 
     const rawHeight =
-      baseHeight * (1 - aridFactor * 0.35) +
-      mountainBoost * (1 - aridFactor * 0.65) +
+      baseHeight * (1 - aridFactor * 0.28) +
+      mountainBoost * (1 - aridFactor * 0.55) +
       aridFactor * duneWave;
 
-    // Carve serene shallow lake basins in moist, non-arid valleys away from spawn clearing
+    // Carve deeper lake basins (impassable deep center, wadeable shoreline) and winding forest rivers
     const basinMask =
-      clamp01((0.44 - macro) / 0.15) *
-      clamp01((rawClimate.moisture - 0.3) / 0.22) *
+      clamp01((0.46 - macro) / 0.17) *
+      clamp01((rawClimate.moisture - 0.28) / 0.22) *
       (1 - aridFactor) *
       originValleyEase;
 
-    const lakeFloor = Math.min(rawHeight, WATER_LEVEL - 1.35 + meso * 0.55);
-    return rawHeight * (1 - basinMask * 0.85) + lakeFloor * (basinMask * 0.85);
+    const lakeCore = basinMask * basinMask;
+    const lakeFloor = Math.min(
+      rawHeight,
+      WATER_LEVEL - 0.7 - lakeCore * 2.9 + meso * 0.45
+    );
+    let h = rawHeight * (1 - basinMask * 0.88) + lakeFloor * (basinMask * 0.88);
+
+    const riverMask = this.getRiverFactor(x, z);
+    if (riverMask > 0.01) {
+      const channelShape = Math.pow(riverMask, 0.85);
+      const riverFloor = WATER_LEVEL - 0.45 - riverMask * riverMask * 2.65;
+      if (h > riverFloor) {
+        h = h * (1 - channelShape) + riverFloor * channelShape;
+      }
+    }
+
+    return h;
   }
 
   /**
@@ -153,16 +208,19 @@ export class TerrainGenerator {
   ): BiomeInfo {
     const h = this.getHeightAt(x, z);
     const heightRatio = this.maxHeight > 0 ? h / this.maxHeight : 0;
+    const rawClimate = this.getRawClimateAt(x, z);
     const climate = this.getClimateAt(x, z, h);
     const id = classifyBiome(climate.temperature, climate.moisture, heightRatio);
     const def = BIOME_DEFINITIONS[id];
+    const airHeightRatio =
+      this.maxHeight > 0 ? Math.max(WATER_LEVEL, h) / this.maxHeight : 0;
     const temperatureC = computeAmbientTemperatureC(
       id,
-      climate.temperature,
+      rawClimate.temperature,
       timeOfDay,
       weather,
-      climate.moisture,
-      heightRatio
+      rawClimate.moisture,
+      airHeightRatio
     );
     return {
       id,

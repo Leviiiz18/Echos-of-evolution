@@ -505,10 +505,11 @@ export function computeAmbientTemperatureC(
     swingSum += b.diurnalSwingC * w;
   }
 
-  // Gentle elevation cooling toward alpine air so climbing hills cools smoothly
-  const alpineT = Math.max(0, Math.min(1, (heightRatio - 0.58) / 0.42));
+  // Gentle elevation cooling toward alpine air so climbing steep mountains cools gradually
+  const clampedH = Math.max(0, Math.min(1.05, heightRatio));
+  const alpineT = Math.max(0, Math.min(1, (clampedH - 0.56) / 0.44));
   const alpineSmooth = alpineT * alpineT * (3 - 2 * alpineT);
-  const wAlpine = alpineSmooth * (temperature01 < 0.55 ? 0.55 : 0.32) * wSum;
+  const wAlpine = alpineSmooth * (temperature01 < 0.55 ? 0.16 : 0.1) * wSum;
   const alpineDef = BIOME_DEFINITIONS.alpine;
   baseTempSum += alpineDef.baseTempC * wAlpine;
   swingSum += alpineDef.diurnalSwingC * wAlpine;
@@ -516,7 +517,7 @@ export function computeAmbientTemperatureC(
 
   const baseTemp = wSum > 1e-6 ? baseTempSum / wSum : 16;
   const diurnalSwing = wSum > 1e-6 ? swingSum / wSum : 8;
-  const altitudeCooling = Math.max(0, heightRatio - 0.35) * 5.0;
+  const altitudeCooling = Math.max(0, clampedH - 0.35) * 2.2;
 
   let tempC = baseTemp - altitudeCooling + (temperature01 - 0.5) * 4 + diurnal * diurnalSwing;
 

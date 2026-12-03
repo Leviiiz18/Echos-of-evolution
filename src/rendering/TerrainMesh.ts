@@ -202,19 +202,34 @@ normal = normalize(normal + bumpView);`
 
     this.updateAround(0, 0);
 
-    // Valley water shader plane covering the streamed chunk span
+    // Valley water shader plane covering the streamed chunk span with per-biome/river coloring
     const span = (this.viewRadius * 2 + 1) * this.chunkSize;
-    const waterGeom = new THREE.PlaneGeometry(span, span, 1, 1);
+    const waterGeom = new THREE.PlaneGeometry(span, span, 72, 72);
     waterGeom.rotateX(-Math.PI / 2);
+    const wCount = waterGeom.attributes.position.count;
+    waterGeom.setAttribute(
+      'aWaterTint',
+      new THREE.BufferAttribute(new Float32Array(wCount * 3), 3)
+    );
+    waterGeom.setAttribute(
+      'aWaterDepth',
+      new THREE.BufferAttribute(new Float32Array(wCount), 1)
+    );
     const waterMat = new THREE.ShaderMaterial({
       uniforms: this.waterUniforms,
       transparent: true,
       depthWrite: false,
       vertexShader: /* glsl */ `
+        attribute vec3 aWaterTint;
+        attribute float aWaterDepth;
         varying vec3 vWaterWorldPos;
+        varying vec3 vWaterTint;
+        varying float vWaterDepth;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vWaterWorldPos = wp.xyz;
+          vWaterTint = aWaterTint;
+          vWaterDepth = aWaterDepth;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
@@ -229,6 +244,8 @@ normal = normalize(normal + bumpView);`
         uniform float uNightFactor;
 
         varying vec3 vWaterWorldPos;
+        varying vec3 vWaterTint;
+        varying float vWaterDepth;
 
         void main() {
           vec2 p = vWaterWorldPos.xz;
@@ -244,9 +261,18 @@ normal = normalize(normal + bumpView);`
           float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.6);
           fresnel = clamp(0.14 + fresnel * 0.86, 0.0, 1.0);
 
-          vec3 deepTint = mix(vec3(0.05, 0.25, 0.30), vec3(0.02, 0.06, 0.11), uNightFactor);
-          vec3 skyReflect = mix(uSkyColor * 0.95, uSunColor * 0.65 + uSkyColor * 0.4, 0.22);
-          vec3 waterCol = mix(deepTint, skyReflect, fresnel * 0.82);
+          vec3 biomeTint = max(vWaterTint, vec3(0.02));
+          float deepFactor = smoothstep(0.15, 1.85, vWaterDepth);
+          vec3 shallowTint = biomeTint * 1.65 + vec3(0.05, 0.1, 0.08);
+          vec3 baseWater = mix(shallowTint, biomeTint * (1.0 - 0.35 * deepFactor), deepFactor);
+          vec3 deepTint = mix(baseWater, vec3(0.015, 0.05, 0.09), uNightFactor * 0.85);
+          vec3 skyReflect = mix(uSkyColor * 0.92, uSunColor * 0.62 + uSkyColor * 0.4, 0.22);
+          vec3 waterCol = mix(deepTint, skyReflect, fresnel * (0.78 - 0.2 * (1.0 - deepFactor)));
+
+          // Subtle shimmering shoreline foam where shallow edge meets dry bank
+          float shoreEdge = 1.0 - smoothstep(0.02, 0.35, vWaterDepth);
+          float foamRipple = smoothstep(0.35, 0.92, sin(vWaterDepth * 14.0 - uTime * 2.4 + w1 * 1.8) * 0.5 + 0.5);
+          waterCol += vec3(0.22, 0.26, 0.24) * shoreEdge * foamRipple * (1.0 - uNightFactor * 0.75);
 
           vec3 sunDir = normalize(uSunDir);
           vec3 halfVec = normalize(sunDir + viewDir);
@@ -257,7 +283,7 @@ normal = normalize(normal + bumpView);`
           float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
           waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-          float alpha = mix(0.64, 0.93, fresnel);
+          float alpha = mix(0.48 + 0.24 * deepFactor, 0.94, fresnel);
           gl_FragColor = vec4(waterCol, alpha);
         }
       `,
@@ -267,6 +293,43 @@ normal = normalize(normal + bumpView);`
     this.waterMesh.position.set(0, WATER_LEVEL, 0);
     this.waterMesh.renderOrder = 2;
     this.waterGroup.add(this.waterMesh);
+    this.updateWaterAttributes(0, 0);
+  }
+
+  private updateWaterAttributes(centerCx: number, centerCz: number): void {
+    if (!this.waterMesh || !this.terrain) return;
+    const ox = centerCx * this.chunkSize + this.chunkSize * 0.5;
+    const oz = centerCz * this.chunkSize + this.chunkSize * 0.5;
+    this.waterMesh.position.set(ox, WATER_LEVEL, oz);
+
+    const geom = this.waterMesh.geometry;
+    const pos = geom.attributes.position as THREE.BufferAttribute;
+    const tint = geom.attributes.aWaterTint as THREE.BufferAttribute;
+    const depth = geom.attributes.aWaterDepth as THREE.BufferAttribute;
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = ox + pos.getX(i);
+      const wz = oz + pos.getZ(i);
+      const h = this.terrain.getHeightAt(wx, wz);
+      const river = this.terrain.getRiverFactor(wx, wz);
+      const biome = this.terrain.getBiomeAt(wx, wz, h);
+      const isForest =
+        biome === 'temperate_forest' ||
+        biome === 'rainforest' ||
+        biome === 'taiga';
+
+      // Forest rivers turn lush jade/emerald-teal; alpine/open lakes stay clear cerulean blue
+      const forestBlend = Math.min(1, river * 0.85 + (isForest ? 0.65 : 0));
+      const r = 0.05 * (1 - forestBlend) + 0.04 * forestBlend;
+      const g = 0.23 * (1 - forestBlend) + 0.34 * forestBlend;
+      const b = 0.38 * (1 - forestBlend) + 0.22 * forestBlend;
+
+      tint.setXYZ(i, r, g, b);
+      depth.setX(i, Math.max(0, WATER_LEVEL - h));
+    }
+
+    tint.needsUpdate = true;
+    depth.needsUpdate = true;
   }
 
   /**
@@ -317,6 +380,7 @@ normal = normalize(normal + bumpView);`
       }
     }
 
+    this.updateWaterAttributes(centerCx, centerCz);
     return true;
   }
 
@@ -375,8 +439,8 @@ normal = normalize(normal + bumpView);`
 
   updateAtmosphere(
     dt: number,
-    focusX: number,
-    focusZ: number,
+    _focusX: number,
+    _focusZ: number,
     dayNight: DayNightState,
     weather: AtmosphereModifiers,
     fogColor: THREE.Color,
@@ -408,10 +472,6 @@ normal = normalize(normal + bumpView);`
     this.waterUniforms.uFogColor.value.copy(fogColor);
     this.waterUniforms.uFogDensity.value = fogDensity;
     this.waterUniforms.uNightFactor.value = dayNight.nightFactor;
-
-    if (this.waterMesh) {
-      this.waterMesh.position.set(focusX, WATER_LEVEL, focusZ);
-    }
   }
 
   dispose(): void {

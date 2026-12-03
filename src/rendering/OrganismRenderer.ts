@@ -3,7 +3,11 @@ import {
   SPECIES_PROFILES,
   type SpeciesKind,
 } from '../entities/SpeciesCatalog';
-import type { CreatureEntity, CreatureSex } from '../types/organism';
+import type {
+  CarcassEntity,
+  CreatureEntity,
+  CreatureSex,
+} from '../types/organism';
 
 interface CreatureRig {
   root: THREE.Group;
@@ -13,6 +17,7 @@ interface CreatureRig {
   healthFill: THREE.Mesh;
   nameSprite: THREE.Sprite;
   sleepSprite: THREE.Sprite;
+  birthSprite: THREE.Sprite;
   bodyMeshes: THREE.Mesh[];
   accentMeshes: THREE.Mesh[];
   speciesKind: SpeciesKind;
@@ -28,6 +33,7 @@ export class OrganismRenderer {
   readonly group = new THREE.Group();
 
   private readonly rigs = new Map<number, CreatureRig>();
+  private readonly carcassRigs = new Map<number, CreatureRig>();
 
   // Shared geometries & materials across all creatures
   private readonly sharedGeometries: THREE.BufferGeometry[] = [];
@@ -83,8 +89,10 @@ export class OrganismRenderer {
   private readonly healthAmberMat: THREE.MeshBasicMaterial;
   private readonly healthRedMat: THREE.MeshBasicMaterial;
   private readonly activePreyIds = new Set<number>();
+  private readonly activeCarcassIds = new Set<number>();
   private readonly invQuat = new THREE.Quaternion();
   private readonly sleepLabelMat: THREE.SpriteMaterial;
+  private readonly birthLabelMat: THREE.SpriteMaterial;
 
   constructor() {
     // Organic sculpted herbivore geometries (rounded torso, tapered limbs, neck & muzzle)
@@ -246,6 +254,36 @@ export class OrganismRenderer {
       depthTest: true,
     });
     this.sharedMaterials.push(this.sleepLabelMat);
+
+    // Newborn birth alert sprite material
+    const bCanvas = document.createElement('canvas');
+    bCanvas.width = 192;
+    bCanvas.height = 56;
+    const bCtx = bCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.clearRect(0, 0, 192, 56);
+      bCtx.fillStyle = 'rgba(24, 14, 28, 0.88)';
+      bCtx.strokeStyle = '#ff9ad2';
+      bCtx.lineWidth = 3;
+      bCtx.beginPath();
+      bCtx.roundRect(8, 8, 176, 40, 20);
+      bCtx.fill();
+      bCtx.stroke();
+      bCtx.font = 'bold 21px Inter, Segoe UI, sans-serif';
+      bCtx.textAlign = 'center';
+      bCtx.textBaseline = 'middle';
+      bCtx.fillStyle = '#ffe1f2';
+      bCtx.fillText('♥ Newborn!', 96, 29);
+    }
+    const bTex = new THREE.CanvasTexture(bCanvas);
+    bTex.needsUpdate = true;
+    this.nameLabelTextures.push(bTex);
+    this.birthLabelMat = new THREE.SpriteMaterial({
+      map: bTex,
+      transparent: true,
+      depthTest: true,
+    });
+    this.sharedMaterials.push(this.birthLabelMat);
   }
 
   clearRigs(): void {
@@ -253,6 +291,10 @@ export class OrganismRenderer {
       this.group.remove(rig.root);
     }
     this.rigs.clear();
+    for (const rig of this.carcassRigs.values()) {
+      this.group.remove(rig.root);
+    }
+    this.carcassRigs.clear();
   }
 
   sync(
@@ -260,7 +302,8 @@ export class OrganismRenderer {
     carnivores: CreatureEntity[],
     cameraQuaternion?: THREE.Quaternion,
     possessedCreature?: CreatureEntity | null,
-    hoveredCreatureId: number | null = null
+    hoveredCreatureId: number | null = null,
+    carcasses: CarcassEntity[] = []
   ): void {
     this.playerRing.visible = false;
     this.activePreyIds.clear();
@@ -288,6 +331,53 @@ export class OrganismRenderer {
       possessedCreature,
       hoveredCreatureId
     );
+    this.syncCarcasses(carcasses);
+  }
+
+  private syncCarcasses(carcasses: CarcassEntity[]): void {
+    this.activeCarcassIds.clear();
+    for (let i = 0; i < carcasses.length; i++) {
+      const car = carcasses[i];
+      this.activeCarcassIds.add(car.id);
+      let rig = this.carcassRigs.get(car.id);
+      if (!rig) {
+        rig =
+          car.type === 'herbivore'
+            ? this.createHerbivoreRig(car.speciesKind, car.coatHueShift, 'female')
+            : this.createCarnivoreRig(car.speciesKind, car.coatHueShift);
+        rig.healthBar.visible = false;
+        rig.nameSprite.visible = false;
+        rig.sleepSprite.visible = false;
+        rig.birthSprite.visible = false;
+        this.carcassRigs.set(car.id, rig);
+        this.group.add(rig.root);
+      }
+
+      const nutritionRatio =
+        car.maxNutrition > 0 ? Math.max(0.1, car.nutrition / car.maxNutrition) : 1;
+      const scaleMult =
+        car.carrierId !== null ? 0.68 : 0.62 + 0.38 * nutritionRatio;
+
+      rig.root.position.set(car.x, car.y, car.z);
+      rig.root.rotation.y = car.heading;
+      rig.root.scale.setScalar(car.scale * scaleMult);
+
+      // Fallen animal lying motionless on its side on the terrain or carried in jaws
+      rig.bodyGroup.position.y = car.carrierId !== null ? 0.16 : 0.25;
+      rig.bodyGroup.rotation.x = 0.06;
+      rig.bodyGroup.rotation.z = Math.PI * 0.48;
+      rig.legs[0].rotation.x = 0.28;
+      rig.legs[1].rotation.x = 0.48;
+      rig.legs[2].rotation.x = -0.22;
+      rig.legs[3].rotation.x = -0.38;
+    }
+
+    for (const [id, rig] of this.carcassRigs.entries()) {
+      if (!this.activeCarcassIds.has(id)) {
+        this.group.remove(rig.root);
+        this.carcassRigs.delete(id);
+      }
+    }
   }
 
   private syncList(
@@ -398,6 +488,10 @@ export class OrganismRenderer {
           pitch = Math.sin(t * 12.8) * 0.08;
           stretchZ = 1.05;
         }
+      } else if (c.state === 'drink') {
+        // Head bowed forward toward water edge lapping water
+        pitch = 0.34 + Math.sin(c.age * 11) * 0.06;
+        legSwingScale = 0.08;
       } else if (c.injuredTimer > 0) {
         // Wounded slow limp wobble
         pitch = 0.15;
@@ -529,6 +623,15 @@ export class OrganismRenderer {
         }
       }
       rig.nameSprite.visible = showName;
+      const showNewborn = c.parentIds !== null && c.age < 7.5;
+      rig.birthSprite.visible = showNewborn;
+      if (showNewborn) {
+        rig.birthSprite.position.set(
+          0,
+          2.6 + Math.sin(c.age * 4.5) * 0.14,
+          0
+        );
+      }
     }
   }
 
@@ -597,6 +700,15 @@ export class OrganismRenderer {
     const sprite = new THREE.Sprite(this.sleepLabelMat);
     sprite.position.set(0, 1.55, 0.25);
     sprite.scale.set(1.25, 0.62, 1);
+    sprite.visible = false;
+    sprite.raycast = () => {};
+    return sprite;
+  }
+
+  private createBirthSprite(): THREE.Sprite {
+    const sprite = new THREE.Sprite(this.birthLabelMat);
+    sprite.position.set(0, 2.6, 0);
+    sprite.scale.set(2.1, 0.62, 1);
     sprite.visible = false;
     sprite.raycast = () => {};
     return sprite;
@@ -812,7 +924,8 @@ export class OrganismRenderer {
     const { healthBar, healthFill } = this.createHealthBar();
     const nameSprite = this.createNameSprite(speciesKind);
     const sleepSprite = this.createSleepSprite();
-    root.add(healthBar, nameSprite, sleepSprite);
+    const birthSprite = this.createBirthSprite();
+    root.add(healthBar, nameSprite, sleepSprite, birthSprite);
 
     const bodyMeshes: THREE.Mesh[] = [];
     const accentMeshes: THREE.Mesh[] = [];
@@ -831,6 +944,7 @@ export class OrganismRenderer {
       healthFill,
       nameSprite,
       sleepSprite,
+      birthSprite,
       bodyMeshes,
       accentMeshes,
       speciesKind,
@@ -977,7 +1091,8 @@ export class OrganismRenderer {
     const { healthBar, healthFill } = this.createHealthBar();
     const nameSprite = this.createNameSprite(speciesKind);
     const sleepSprite = this.createSleepSprite();
-    root.add(healthBar, nameSprite, sleepSprite);
+    const birthSprite = this.createBirthSprite();
+    root.add(healthBar, nameSprite, sleepSprite, birthSprite);
 
     const bodyMeshes: THREE.Mesh[] = [];
     const accentMeshes: THREE.Mesh[] = [];
@@ -996,6 +1111,7 @@ export class OrganismRenderer {
       healthFill,
       nameSprite,
       sleepSprite,
+      birthSprite,
       bodyMeshes,
       accentMeshes,
       speciesKind,

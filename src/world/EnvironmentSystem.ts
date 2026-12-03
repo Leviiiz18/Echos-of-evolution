@@ -1,9 +1,11 @@
 import { SeededRandom } from '../engine/Random';
 import type {
   GrassProp,
+  LilyPadProp,
   PlantEntity,
   RockProp,
   SleepSite,
+  SpatialItem,
   TreeObstacle,
 } from '../types/organism';
 import type { SimConfig } from '../types/simulation';
@@ -18,10 +20,11 @@ export interface ChunkProps {
   rocks: RockProp[];
   grass: GrassProp[];
   tallGrassPoints: { x: number; z: number }[];
+  lilyPads: LilyPadProp[];
 }
 
 export const MAX_PLANTS_CAPACITY = 800;
-export const MAX_SLEEP_SITES = 40;
+export const MAX_SLEEP_SITES = 60;
 const MAX_CACHED_CHUNKS = 180;
 
 function hashChunkSeed(worldSeed: number, cx: number, cz: number): number {
@@ -38,6 +41,7 @@ export class EnvironmentSystem {
   readonly ecosystemTrees: TreeObstacle[] = [];
   readonly plants: PlantEntity[] = [];
   readonly sleepSites: SleepSite[] = [];
+  readonly waterSpots: SpatialItem[] = [];
 
   private readonly chunkCache = new Map<string, ChunkProps>();
   private nextPlantId = 1;
@@ -74,41 +78,67 @@ export class EnvironmentSystem {
     const rocks: RockProp[] = [];
     const grass: GrassProp[] = [];
     const tallGrassPoints: { x: number; z: number }[] = [];
+    const lilyPads: LilyPadProp[] = [];
 
-    // 1. Trees / Cacti (fixed candidate budget so sparse habitats stay genuinely open)
+    // 1. Vast Dense Forests, Weeping Willows near waterbanks, & Savanna/Desert Flora
+    const seedPhaseForest = (terrain.seed % 997) * 0.017;
     let treeLocalId = 1;
     for (let slot = 0; slot < config.treesPerChunk; slot++) {
       let placed = false;
       for (let retry = 0; retry < 3 && !placed; retry++) {
-        const x = baseX + rng.range(2, config.chunkSize - 2);
-        const z = baseZ + rng.range(2, config.chunkSize - 2);
+        const x = baseX + rng.range(1.5, config.chunkSize - 1.5);
+        const z = baseZ + rng.range(1.5, config.chunkSize - 1.5);
         const slope = terrain.getSlopeAt(x, z);
-        if (slope > 0.36) continue;
+        if (slope > 0.44) continue;
 
         const y = terrain.getHeightAt(x, z);
-        if (y < WATER_LEVEL + 0.25) continue;
+        if (y < WATER_LEVEL + 0.22) continue;
         const biome = terrain.getBiomeAt(x, z, y);
         const def = BIOME_DEFINITIONS[biome];
-        const acceptProb = Math.min(1, def.treeDensity / 1.55);
-        // Consume this slot whether accepted or rejected so sparse biomes stay sparse
+
+        // Broad forest clearing wave (vast continuous forests with natural glades)
+        const gladeWave =
+          Math.sin(x * 0.017 + z * 0.013 + seedPhaseForest) *
+            Math.cos(z * 0.016 - x * 0.012 - seedPhaseForest) +
+          Math.sin((x - z) * 0.011 + seedPhaseForest) * 0.35;
+        const isVastForestBiome =
+          biome === 'temperate_forest' ||
+          biome === 'rainforest' ||
+          biome === 'taiga';
+        const groveMult =
+          isVastForestBiome
+            ? gladeWave > -0.42
+              ? 1.9
+              : 0.45
+            : gladeWave > 0.25
+              ? 1.35
+              : 0.45;
+        const acceptProb = Math.min(1, (def.treeDensity / 1.35) * groveMult);
+        // Consume this slot whether accepted or rejected so desert/tundra stay open
         if (rng.next() > acceptProb) break;
-        const minTreeSep =
-          biome === 'temperate_forest' || biome === 'rainforest' || biome === 'taiga'
-            ? 3.2
-            : 5.6;
+        const minTreeSep = isVastForestBiome ? 2.05 : 4.6;
         if (this.tooCloseToList(trees, x, z, minTreeSep)) continue;
 
-        const scaleBase =
-          biome === 'tundra' || biome === 'alpine'
+        const isNearWater = y < WATER_LEVEL + 2.3;
+        const isWillow =
+          isNearWater &&
+          biome !== 'desert' &&
+          biome !== 'alpine' &&
+          biome !== 'tundra' &&
+          rng.next() < 0.42;
+
+        const scaleBase = isWillow
+          ? rng.range(1.05, 1.48)
+          : biome === 'tundra' || biome === 'alpine'
             ? rng.range(0.65, 1.05)
-            : biome === 'rainforest'
-              ? rng.range(1.05, 1.75)
+            : isVastForestBiome
+              ? rng.range(1.02, 1.82)
               : biome === 'desert'
                 ? rng.range(0.8, 1.35)
-                : rng.range(0.85, 1.55);
+                : rng.range(0.88, 1.55);
 
         const radius =
-          biome === 'desert' ? 0.65 * scaleBase : 1.05 * scaleBase;
+          biome === 'desert' ? 0.65 * scaleBase : 0.88 * scaleBase;
 
         trees.push({
           id: (cx & 0xfff) * 100000 + (cz & 0xfff) * 100 + treeLocalId++,
@@ -120,6 +150,7 @@ export class EnvironmentSystem {
           rotationY: rng.range(0, Math.PI * 2),
           biome,
           colorVariation: rng.range(0.84, 1.16),
+          isWillow,
         });
         placed = true;
       }
@@ -196,6 +227,30 @@ export class EnvironmentSystem {
       });
     }
 
+    // 4. Floating Lily Pads in quiet forest rivers & sheltered lake coves
+    for (let slot = 0; slot < 65 && lilyPads.length < 24; slot++) {
+      const x = baseX + rng.range(1, config.chunkSize - 1);
+      const z = baseZ + rng.range(1, config.chunkSize - 1);
+      const y = terrain.getHeightAt(x, z);
+      if (y > WATER_LEVEL - 0.12 || y < WATER_LEVEL - 2.9) continue;
+      const biome = terrain.getBiomeAt(x, z, y);
+      if (biome === 'tundra' || biome === 'alpine' || biome === 'desert') continue;
+      const river = terrain.getRiverFactor(x, z);
+      const isForest =
+        biome === 'temperate_forest' ||
+        biome === 'rainforest' ||
+        biome === 'taiga';
+      if (!isForest && river < 0.08 && rng.next() > 0.45) continue;
+      if (this.tooCloseToList(lilyPads, x, z, 0.9)) continue;
+      lilyPads.push({
+        x,
+        z,
+        scale: rng.range(0.82, 1.4),
+        rotationY: rng.range(0, Math.PI * 2),
+        hasFlower: rng.next() < 0.36,
+      });
+    }
+
     const entry: ChunkProps = {
       key,
       cx,
@@ -204,6 +259,7 @@ export class EnvironmentSystem {
       rocks,
       grass,
       tallGrassPoints,
+      lilyPads,
     };
     this.chunkCache.set(key, entry);
 
@@ -230,6 +286,7 @@ export class EnvironmentSystem {
     this.ecosystemTrees.length = 0;
     this.plants.length = 0;
     this.sleepSites.length = 0;
+    this.waterSpots.length = 0;
     this.nextPlantId = 1;
 
     const ecoRadius = terrain.ecosystemRadius;
@@ -281,30 +338,94 @@ export class EnvironmentSystem {
       });
     }
 
-    // Populate initial sheltered sleeping groves and dens across the valley
+    // Sample shallow riverbank & lake-edge drinking points via systematic shore sweep
+    let waterId = 1;
+    const scanStep = 8;
+    for (
+      let x = -ecoRadius * 0.92;
+      x <= ecoRadius * 0.92 && this.waterSpots.length < 90;
+      x += scanStep
+    ) {
+      for (
+        let z = -ecoRadius * 0.92;
+        z <= ecoRadius * 0.92 && this.waterSpots.length < 90;
+        z += scanStep
+      ) {
+        if (x * x + z * z > (ecoRadius * 0.94) ** 2) continue;
+        const y0 = terrain.getHeightAt(x, z);
+        if (y0 >= WATER_LEVEL - 0.25 && y0 <= WATER_LEVEL + 0.65) {
+          if (!this.tooCloseToList(this.waterSpots, x, z, 12)) {
+            this.waterSpots.push({ id: waterId++, x, z });
+          }
+          continue;
+        }
+        const yX = terrain.getHeightAt(x + scanStep, z);
+        if ((y0 < WATER_LEVEL && yX >= WATER_LEVEL) || (y0 >= WATER_LEVEL && yX < WATER_LEVEL)) {
+          const t = (WATER_LEVEL + 0.12 - y0) / (yX - y0 || 1);
+          const sx = x + Math.max(0, Math.min(1, t)) * scanStep;
+          const sy = terrain.getHeightAt(sx, z);
+          if (
+            sy >= WATER_LEVEL - 0.35 &&
+            sy <= WATER_LEVEL + 0.7 &&
+            !this.tooCloseToList(this.waterSpots, sx, z, 12)
+          ) {
+            this.waterSpots.push({ id: waterId++, x: sx, z });
+          }
+        }
+        const yZ = terrain.getHeightAt(x, z + scanStep);
+        if ((y0 < WATER_LEVEL && yZ >= WATER_LEVEL) || (y0 >= WATER_LEVEL && yZ < WATER_LEVEL)) {
+          const t = (WATER_LEVEL + 0.12 - y0) / (yZ - y0 || 1);
+          const sz = z + Math.max(0, Math.min(1, t)) * scanStep;
+          const sy = terrain.getHeightAt(x, sz);
+          if (
+            sy >= WATER_LEVEL - 0.35 &&
+            sy <= WATER_LEVEL + 0.7 &&
+            !this.tooCloseToList(this.waterSpots, x, sz, 12)
+          ) {
+            this.waterSpots.push({ id: waterId++, x, z: sz });
+          }
+        }
+      }
+    }
+
+    // Populate natural sleep habitats: willow groves, forest hollows, lakeshores, rock dens, & mountain caves
     let sleepAttempts = 0;
     this.nextSleepSiteId = 1;
-    while (this.sleepSites.length < 18 && sleepAttempts < 260) {
+    while (this.sleepSites.length < 28 && sleepAttempts < 520) {
       sleepAttempts++;
-      const angle = rng.range(0, Math.PI * 2);
-      const r = Math.sqrt(rng.next()) * ecoRadius * 0.88;
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
+      let x: number;
+      let z: number;
+      // Bias ~1/3 of initial sleep habitats beneath willow / riverside shores or forest stands
+      if (sleepAttempts % 3 === 0 && this.waterSpots.length > 0) {
+        const ws = this.waterSpots[sleepAttempts % this.waterSpots.length];
+        const a = rng.range(0, Math.PI * 2);
+        const d = rng.range(3.5, 9.0);
+        x = ws.x + Math.cos(a) * d;
+        z = ws.z + Math.sin(a) * d;
+      } else {
+        const angle = rng.range(0, Math.PI * 2);
+        const r = Math.sqrt(rng.next()) * ecoRadius * 0.9;
+        x = Math.cos(angle) * r;
+        z = Math.sin(angle) * r;
+      }
+
       const slope = terrain.getSlopeAt(x, z);
-      if (slope > 0.24) continue;
+      if (slope > 0.36) continue;
       const y = terrain.getHeightAt(x, z);
-      if (y < WATER_LEVEL + 0.55) continue;
-      if (this.tooCloseToList(this.ecosystemTrees, x, z, 3.2)) continue;
-      if (this.tooCloseToList(this.sleepSites, x, z, 34)) continue;
+      if (y < WATER_LEVEL + 0.35) continue;
+      if (this.tooCloseToList(this.ecosystemTrees, x, z, 2.2)) continue;
+      if (this.tooCloseToList(this.sleepSites, x, z, 24)) continue;
 
       const biome = terrain.getBiomeAt(x, z, y);
-      const kind: 'grove' | 'den' =
-        biome === 'taiga' ||
-        biome === 'tundra' ||
-        biome === 'alpine' ||
-        biome === 'desert'
-          ? 'den'
-          : 'grove';
+      const kind: 'grove' | 'den' | 'cave' =
+        slope > 0.21 || (biome === 'alpine' && slope > 0.14)
+          ? 'cave'
+          : slope > 0.12 ||
+              biome === 'taiga' ||
+              biome === 'tundra' ||
+              biome === 'desert'
+            ? 'den'
+            : 'grove';
 
       this.sleepSites.push({
         id: this.nextSleepSiteId++,
@@ -401,7 +522,7 @@ export class EnvironmentSystem {
     x: number,
     z: number,
     terrain: TerrainGenerator,
-    kind: 'grove' | 'den' = 'den',
+    kind: 'grove' | 'den' | 'cave' = 'den',
     minSpacing = 28
   ): SleepSite | null {
     if (this.sleepSites.length >= MAX_SLEEP_SITES) return null;

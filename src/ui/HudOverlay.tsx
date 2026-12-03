@@ -129,6 +129,20 @@ export function HudOverlay({
                 <strong>{Math.round(possessed.hunger)}%</strong>
               </div>
 
+              <div className="mini-stat" title="Thirst">
+                <span>TH</span>
+                <div className="mini-track">
+                  <div
+                    className="bar-fill bar-energy"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, possessed.thirst))}%`,
+                      background: '#38bdf8',
+                    }}
+                  />
+                </div>
+                <strong>{Math.round(possessed.thirst)}%</strong>
+              </div>
+
               <span className="pill-sep" />
               <span>
                 {possessed.type === 'herbivore' ? 'Eaten' : 'Kills'}:{' '}
@@ -164,6 +178,15 @@ export function HudOverlay({
                 </>
               )}
 
+              {possessed.alive && possessed.drinking && (
+                <>
+                  <span className="pill-sep" />
+                  <span style={{ color: '#38bdf8', fontWeight: 700 }}>
+                    Drinking
+                  </span>
+                </>
+              )}
+
               {possessed.alive && possessed.courtshipActive && (
                 <>
                   <span className="pill-sep" />
@@ -177,7 +200,15 @@ export function HudOverlay({
                 <>
                   <span className="pill-sep" />
                   <span style={{ color: '#9fb3c8', fontSize: '11px' }}>
-                    [E] Court · [B] Den
+                    [E] Court · [B] Den · [F] Drink
+                    {possessed.type === 'carnivore' &&
+                      (possessed.carryingKill
+                        ? possessed.hasFamilyNearby
+                          ? ' · [G] Feed Family · [F] Eat'
+                          : ' · [G] Drop Kill · [F] Eat'
+                        : possessed.nearCarcass
+                          ? ' · [F] Eat Kill · [G] Carry'
+                          : '')}
                   </span>
                 </>
               )}
@@ -202,6 +233,44 @@ export function HudOverlay({
                 </>
               )}
             </div>
+
+            {stats.recentBirth && (
+              <div
+                className="hud-pill-bar spotted-strip"
+                style={{
+                  borderColor: stats.recentBirth.isPlayerOffspring
+                    ? '#ff9ad2'
+                    : stats.recentBirth.badgeColor,
+                  background: stats.recentBirth.isPlayerOffspring
+                    ? 'rgba(56, 20, 44, 0.88)'
+                    : undefined,
+                }}
+              >
+                <span style={{ color: '#ff9ad2', fontWeight: 700 }}>
+                  {stats.recentBirth.isPlayerOffspring
+                    ? 'Newborn Offspring!'
+                    : 'Newborn:'}
+                </span>
+                <span
+                  className="dot"
+                  style={{ background: stats.recentBirth.badgeColor }}
+                />
+                <strong>
+                  {stats.recentBirth.speciesName}{' '}
+                  <span
+                    style={{
+                      color:
+                        stats.recentBirth.sex === 'male'
+                          ? '#67c8ff'
+                          : '#ff9ad2',
+                    }}
+                  >
+                    {stats.recentBirth.sex === 'male' ? '♂' : '♀'}
+                  </span>
+                </strong>
+                <span>· G{stats.recentBirth.generation}</span>
+              </div>
+            )}
 
             {possessed.alive && possessed.nearbyAnimal && (
               <div className="hud-pill-bar spotted-strip">

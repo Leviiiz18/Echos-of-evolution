@@ -116,6 +116,7 @@ export class OrganismFactory {
         : type === 'herbivore'
           ? rng.range(15, 35)
           : rng.range(38, 62),
+      thirst: isOffspring ? 14 : rng.range(10, 28),
       speed: 0,
       maxSpeed: pheno.maxSpeed,
       turnRate,
@@ -161,6 +162,9 @@ export class OrganismFactory {
       lineageId: offspring?.lineageId ?? id,
       parentIds: offspring?.parentIds ?? null,
       offspringCount: 0,
+      mateId: null,
+      dispersed: false,
+      carryingCarcassId: null,
       reproCooldown: isOffspring ? maturityAge : rng.range(4, 12),
       reproThresholdRatio: pheno.reproThresholdRatio,
       maturityAge,

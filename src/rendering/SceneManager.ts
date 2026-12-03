@@ -289,7 +289,8 @@ export class SceneManager {
       this.engine.carnivores,
       this.camera.quaternion,
       possessed,
-      this.engine.getHoveredCreatureId()
+      this.engine.getHoveredCreatureId(),
+      this.engine.carcasses
     );
 
     const ping = this.engine.activePing;
@@ -369,15 +370,30 @@ export class SceneManager {
     const dash = this.keysPressed.has('Space');
     const court = this.keysPressed.has('KeyE');
     const makeDen = this.keysPressed.has('KeyB');
+    const eat = this.keysPressed.has('KeyF');
+    const carry = this.keysPressed.has('KeyG');
 
-    this.engine.setPlayerInput({ forward, turn, sprint, dash, court, makeDen });
+    this.engine.setPlayerInput({
+      forward,
+      turn,
+      sprint,
+      dash,
+      court,
+      makeDen,
+      eat,
+      carry,
+    });
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.keysPressed.add(e.code);
 
     if (
-      (e.code === 'Space' || e.code === 'KeyE' || e.code === 'KeyB') &&
+      (e.code === 'Space' ||
+        e.code === 'KeyE' ||
+        e.code === 'KeyB' ||
+        e.code === 'KeyF' ||
+        e.code === 'KeyG') &&
       this.engine.getPossessedEntity()
     ) {
       e.preventDefault();

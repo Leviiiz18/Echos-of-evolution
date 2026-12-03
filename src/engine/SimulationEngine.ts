@@ -6,12 +6,15 @@ import { MetabolismSystem } from '../systems/MetabolismSystem';
 import { MovementSystem } from '../systems/MovementSystem';
 import { ReproductionSystem } from '../systems/ReproductionSystem';
 import type {
+  CarcassEntity,
   CreatureEntity,
   PlantEntity,
   SleepSite,
+  SpatialItem,
   TreeObstacle,
 } from '../types/organism';
 import type {
+  BirthNotice,
   GeneticsSummary,
   HoveredAnimalInfo,
   KeeperTool,
@@ -27,7 +30,7 @@ import type {
 import type { WeatherType } from '../types/world';
 import { DayNightCycle } from '../world/DayNightCycle';
 import { EnvironmentSystem } from '../world/EnvironmentSystem';
-import { TerrainGenerator } from '../world/TerrainGenerator';
+import { TerrainGenerator, WATER_LEVEL } from '../world/TerrainGenerator';
 import { WeatherSystem } from '../world/WeatherSystem';
 import { SeededRandom } from './Random';
 import { SpatialGrid } from './SpatialGrid';
@@ -42,12 +45,12 @@ export const DEFAULT_SIM_CONFIG: SimConfig = {
   chunkSegments: 36,
   viewChunkRadius: 4,
   ecosystemRadius: 210,
-  maxHeight: 20,
+  maxHeight: 34,
   initialPlants: 420,
   plantRegrowDelay: 10,
   initialHerbivores: 56,
   initialCarnivores: 10,
-  treesPerChunk: 38,
+  treesPerChunk: 115,
   rocksPerChunk: 14,
   grassPerChunk: 320,
   dayDurationSeconds: 300, // 5-minute full day/night cycle at 1x speed
@@ -81,6 +84,7 @@ export class SimulationEngine {
 
   herbivores: CreatureEntity[] = [];
   carnivores: CreatureEntity[] = [];
+  carcasses: CarcassEntity[] = [];
   activePing: PingBeacon | null = null;
 
   private rng!: SeededRandom;
@@ -96,21 +100,84 @@ export class SimulationEngine {
   private carnivoreGrid!: SpatialGrid<CreatureEntity>;
   private treeGrid!: SpatialGrid<TreeObstacle>;
   private sleepSiteGrid!: SpatialGrid<SleepSite>;
+  private waterSpotGrid!: SpatialGrid<SpatialItem>;
+  private carcassGrid!: SpatialGrid<CarcassEntity>;
+  private readonly creatureById = new Map<number, CreatureEntity>();
+  private nextCarcassId = 1;
+  private recentBirth: BirthNotice | null = null;
+  private prevCarryKey = false;
+  private prevDenKey = false;
 
   private readonly checkTallGrass = (x: number, z: number): boolean =>
     this.environment.isInTallGrass(this.terrain, this.config, x, z);
 
+  private readonly findCarcassById = (id: number): CarcassEntity | null => {
+    for (let i = 0; i < this.carcasses.length; i++) {
+      if (this.carcasses[i].id === id) return this.carcasses[i];
+    }
+    return null;
+  };
+
+  private readonly dropCarcassAt = (
+    carcass: CarcassEntity,
+    x: number,
+    z: number
+  ): void => {
+    carcass.carrierId = null;
+    carcass.x = x;
+    carcass.z = z;
+    carcass.y = this.terrain.getHeightAt(x, z);
+  };
+
+  private readonly findHungryFamily = (
+    hunter: CreatureEntity
+  ): CreatureEntity | null => {
+    let best: CreatureEntity | null = null;
+    let bestDistSq = 140 * 140;
+
+    if (hunter.mateId !== null) {
+      const partner = this.creatureById.get(hunter.mateId);
+      if (
+        partner &&
+        partner.alive &&
+        (partner.hunger > 14 || partner.energy < partner.maxEnergy * 0.88)
+      ) {
+        const dSq = (partner.x - hunter.x) ** 2 + (partner.z - hunter.z) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = partner;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.carnivores.length; i++) {
+      const c = this.carnivores[i];
+      if (!c.alive || c.id === hunter.id) continue;
+      if (!c.parentIds || !c.parentIds.includes(hunter.id)) continue;
+      if (c.hunger <= 12 && c.energy >= c.maxEnergy * 0.9) continue;
+      const dSq = (c.x - hunter.x) ** 2 + (c.z - hunter.z) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = c;
+      }
+    }
+
+    return best;
+  };
+
   private readonly ensureDenForCreature = (c: CreatureEntity): SleepSite | null => {
+    const slope = this.terrain.getSlopeAt(c.x, c.z);
     const biome = this.terrain.getBiomeAt(c.x, c.z, c.y);
-    const kind: 'grove' | 'den' =
-      c.type === 'carnivore' ||
-      biome === 'taiga' ||
-      biome === 'tundra' ||
-      biome === 'alpine' ||
-      biome === 'desert'
-        ? 'den'
-        : 'grove';
-    const created = this.environment.addSleepSiteAt(c.x, c.z, this.terrain, kind, 28);
+    const kind: 'grove' | 'den' | 'cave' =
+      slope > 0.2 || (biome === 'alpine' && slope > 0.14)
+        ? 'cave'
+        : c.type === 'carnivore' ||
+            biome === 'taiga' ||
+            biome === 'tundra' ||
+            biome === 'desert'
+          ? 'den'
+          : 'grove';
+    const created = this.environment.addSleepSiteAt(c.x, c.z, this.terrain, kind, 24);
     if (created) {
       this.sleepSiteGrid.insert(created);
       return created;
@@ -146,6 +213,8 @@ export class SimulationEngine {
     dash: false,
     court: false,
     makeDen: false,
+    eat: false,
+    carry: false,
   };
   private ecosystemAliveSeconds = 0;
   private ecosystemExtinct = false;
@@ -300,6 +369,8 @@ export class SimulationEngine {
       dash: false,
       court: false,
       makeDen: false,
+      eat: false,
+      carry: false,
     };
   }
 
@@ -576,6 +647,45 @@ export class SimulationEngine {
       }
     }
 
+    let hasFamilyNearby = false;
+    let nearCarcass = false;
+    if (possessedEntity && possessedEntity.alive) {
+      if (possessedEntity.mateId !== null) {
+        const partner = this.creatureById.get(possessedEntity.mateId);
+        if (
+          partner &&
+          partner.alive &&
+          (partner.x - possessedEntity.x) ** 2 +
+            (partner.z - possessedEntity.z) ** 2 <=
+            18 * 18
+        ) {
+          hasFamilyNearby = true;
+        }
+      }
+      const list =
+        possessedEntity.type === 'herbivore' ? this.herbivores : this.carnivores;
+      for (let i = 0; i < list.length && !hasFamilyNearby; i++) {
+        const c = list[i];
+        if (!c.alive || !c.parentIds || !c.parentIds.includes(possessedEntity.id))
+          continue;
+        if (
+          (c.x - possessedEntity.x) ** 2 + (c.z - possessedEntity.z) ** 2 <=
+          18 * 18
+        ) {
+          hasFamilyNearby = true;
+        }
+      }
+      if (possessedEntity.type === 'carnivore') {
+        const cMatch = this.carcassGrid.findNearest(
+          possessedEntity.x,
+          possessedEntity.z,
+          4.0,
+          (c) => c.carrierId === null && c.nutrition > 0
+        );
+        nearCarcass = cMatch !== null;
+      }
+    }
+
     const possessed: PossessedSnapshot | null = possessedEntity
       ? {
           id: possessedEntity.id,
@@ -597,10 +707,12 @@ export class SimulationEngine {
           injured: possessedEntity.injuredTimer > 0,
           camouflaged: possessedEntity.camouflaged,
           sleeping: possessedEntity.state === 'sleep',
+          drinking: possessedEntity.state === 'drink',
           courtshipLabel:
             SPECIES_PROFILES[possessedEntity.speciesKind].courtshipLabel,
           courtshipActive: possessedEntity.courtshipTimer > 0,
           hunger: possessedEntity.hunger,
+          thirst: possessedEntity.thirst,
           state: possessedEntity.state,
           alive: possessedEntity.alive,
           score: this.playerScore,
@@ -608,6 +720,9 @@ export class SimulationEngine {
           dashActive: possessedEntity.dashTimer > 0,
           dashCooldown: possessedEntity.dashCooldown,
           brainDecision: possessedEntity.brainDecision,
+          carryingKill: possessedEntity.carryingCarcassId !== null,
+          nearCarcass,
+          hasFamilyNearby,
         }
       : null;
 
@@ -659,7 +774,85 @@ export class SimulationEngine {
       ecosystemExtinct: this.ecosystemExtinct,
       genetics,
       evolution,
+      recentBirth: this.recentBirth,
     };
+  }
+
+  private recordBirth(child: CreatureEntity, isPlayerOffspring: boolean): void {
+    if (!isPlayerOffspring && this.recentBirth?.isPlayerOffspring) {
+      return;
+    }
+    this.recentBirth = {
+      id: child.id,
+      speciesName: child.speciesName,
+      badgeColor: SPECIES_PROFILES[child.speciesKind].badgeColor,
+      sex: child.sex,
+      generation: child.generation,
+      isPlayerOffspring,
+      timeRemaining: isPlayerOffspring ? 8.0 : 3.5,
+    };
+  }
+
+  private handlePlayerCarcassActions(
+    player: CreatureEntity,
+    carryTriggered: boolean,
+    dt: number
+  ): void {
+    if (player.type !== 'carnivore') return;
+
+    const carried =
+      player.carryingCarcassId !== null
+        ? this.findCarcassById(player.carryingCarcassId)
+        : null;
+    if (player.carryingCarcassId !== null && (!carried || carried.nutrition <= 0)) {
+      player.carryingCarcassId = null;
+    }
+
+    if (carryTriggered) {
+      if (carried) {
+        const dropX = player.x + Math.sin(player.heading) * 1.3;
+        const dropZ = player.z + Math.cos(player.heading) * 1.3;
+        this.dropCarcassAt(carried, dropX, dropZ);
+        player.carryingCarcassId = null;
+        const fam = this.findHungryFamily(player);
+        if (
+          fam &&
+          (fam.x - dropX) ** 2 + (fam.z - dropZ) ** 2 <= 9 * 9
+        ) {
+          this.playerScore += 15;
+          player.brainDecision = 'Fed Family';
+        } else {
+          player.brainDecision = 'Dropped Kill';
+        }
+      } else {
+        const pickup = this.carcassGrid.findNearest(
+          player.x,
+          player.z,
+          4.0,
+          (c) => c.carrierId === null && c.nutrition > 0
+        );
+        if (pickup) {
+          pickup.item.carrierId = player.id;
+          player.carryingCarcassId = pickup.item.id;
+          player.brainDecision = 'Carrying Kill';
+        }
+      }
+    }
+
+    if (this.playerInput.eat) {
+      const targetCarcass =
+        carried ??
+        this.carcassGrid.findNearest(
+          player.x,
+          player.z,
+          3.8,
+          (c) => c.carrierId === null && c.nutrition > 0
+        )?.item ??
+        null;
+      if (targetCarcass) {
+        this.interactionSystem.eatCarcassStep(player, targetCarcass, dt, 1.35);
+      }
+    }
   }
 
   private initWorld(seed: number): void {
@@ -685,12 +878,21 @@ export class SimulationEngine {
     this.carnivoreGrid = new SpatialGrid<CreatureEntity>(12);
     this.treeGrid = new SpatialGrid<TreeObstacle>(10);
     this.sleepSiteGrid = new SpatialGrid<SleepSite>(16);
+    this.waterSpotGrid = new SpatialGrid<SpatialItem>(20);
+    this.carcassGrid = new SpatialGrid<CarcassEntity>(12);
+    this.carcasses = [];
+    this.nextCarcassId = 1;
+    this.recentBirth = null;
+    this.creatureById.clear();
 
     for (let i = 0; i < this.environment.ecosystemTrees.length; i++) {
       this.treeGrid.insert(this.environment.ecosystemTrees[i]);
     }
     for (let i = 0; i < this.environment.sleepSites.length; i++) {
       this.sleepSiteGrid.insert(this.environment.sleepSites[i]);
+    }
+    for (let i = 0; i < this.environment.waterSpots.length; i++) {
+      this.waterSpotGrid.insert(this.environment.waterSpots[i]);
     }
 
     this.herbivores = [];
@@ -741,7 +943,11 @@ export class SimulationEngine {
       dash: false,
       court: false,
       makeDen: false,
+      eat: false,
+      carry: false,
     };
+    this.prevCarryKey = false;
+    this.prevDenKey = false;
     this.ecosystemAliveSeconds = 0;
     this.ecosystemExtinct = false;
     this.totalBirths = 0;
@@ -797,10 +1003,13 @@ export class SimulationEngine {
     }
 
     this.herbivoreGrid.clear();
+    this.creatureById.clear();
     let aliveHerbivores = 0;
     for (let i = 0; i < this.herbivores.length; i++) {
-      if (this.herbivores[i].alive) {
-        this.herbivoreGrid.insert(this.herbivores[i]);
+      const h = this.herbivores[i];
+      if (h.alive) {
+        this.herbivoreGrid.insert(h);
+        this.creatureById.set(h.id, h);
         aliveHerbivores++;
       }
     }
@@ -808,14 +1017,64 @@ export class SimulationEngine {
     this.carnivoreGrid.clear();
     let aliveCarnivores = 0;
     for (let i = 0; i < this.carnivores.length; i++) {
-      if (this.carnivores[i].alive) {
-        this.carnivoreGrid.insert(this.carnivores[i]);
+      const c = this.carnivores[i];
+      if (c.alive) {
+        this.carnivoreGrid.insert(c);
+        this.creatureById.set(c.id, c);
         aliveCarnivores++;
       }
     }
 
+    // Update carcasses (carrier follow, decay, & spatial index)
+    this.carcassGrid.clear();
+    for (let i = this.carcasses.length - 1; i >= 0; i--) {
+      const car = this.carcasses[i];
+      if (car.nutrition <= 0 || car.decayTimer <= 0) {
+        if (car.carrierId !== null) {
+          const prevCarrier = this.creatureById.get(car.carrierId);
+          if (prevCarrier) prevCarrier.carryingCarcassId = null;
+        }
+        this.carcasses.splice(i, 1);
+        continue;
+      }
+      if (car.carrierId !== null) {
+        const carrier = this.creatureById.get(car.carrierId);
+        if (!carrier || !carrier.alive) {
+          car.carrierId = null;
+          car.y = this.terrain.getHeightAt(car.x, car.z);
+        } else {
+          car.x = carrier.x + Math.sin(carrier.heading) * 1.15;
+          car.z = carrier.z + Math.cos(carrier.heading) * 1.15;
+          car.y = carrier.y + 0.38;
+          car.heading = carrier.heading + Math.PI * 0.5;
+        }
+      } else {
+        car.decayTimer -= dt;
+      }
+      if (car.carrierId === null) {
+        this.carcassGrid.insert(car);
+      }
+    }
+
+    const carryTriggered = this.playerInput.carry && !this.prevCarryKey;
+    const denTriggered = this.playerInput.makeDen && !this.prevDenKey;
+    this.prevCarryKey = this.playerInput.carry;
+    this.prevDenKey = this.playerInput.makeDen;
+
+    if (this.recentBirth) {
+      this.recentBirth.timeRemaining -= dt;
+      if (this.recentBirth.timeRemaining <= 0) {
+        this.recentBirth = null;
+      }
+    }
+
     // 2. Evaluate neural decisions + movement
-    const counters = { eatenPlants: 0, preyCaught: 0, playerScored: 0 };
+    const counters = {
+      eatenPlants: 0,
+      preyCaught: 0,
+      playerScored: 0,
+      kills: [] as { prey: CreatureEntity; killer: CreatureEntity }[],
+    };
     const weatherSpeedMult = this.weather.getCreatureSpeedMultiplier();
     const activeWeatherNow = this.weather.getActiveWeather();
     const focalBiomeNow = this.terrain.getBiomeInfoAt(
@@ -837,9 +1096,15 @@ export class SimulationEngine {
     const envCue = {
       climateStress: Math.min(1, tempDeviation * 0.65 + stormSeverity),
       nightFactor: dayEval.nightFactor,
+      elapsedTime: this.elapsedTime,
       sleepSiteGrid: this.sleepSiteGrid,
+      waterSpotGrid: this.waterSpotGrid,
       isInTallGrass: this.checkTallGrass,
       onNeedDen: this.ensureDenForCreature,
+      carcassGrid: this.carcassGrid,
+      findCarcassById: this.findCarcassById,
+      dropCarcassAt: this.dropCarcassAt,
+      findHungryFamily: this.findHungryFamily,
     };
 
     let playerBirths = 0;
@@ -865,12 +1130,20 @@ export class SimulationEngine {
           dt,
           counters
         );
-        if (this.playerInput.makeDen && h.energy >= 6 && h.injuredTimer <= 0) {
+        if (
+          this.playerInput.eat &&
+          h.y <= WATER_LEVEL + 0.75
+        ) {
+          this.interactionSystem.drinkWaterStep(h, dt);
+        }
+        if (denTriggered && h.energy >= 6 && h.injuredTimer <= 0) {
+          const dugKind =
+            this.terrain.getSlopeAt(h.x, h.z) > 0.2 ? 'cave' : 'den';
           const dug = this.environment.addSleepSiteAt(
             h.x,
             h.z,
             this.terrain,
-            'den',
+            dugKind,
             16
           );
           if (dug) {
@@ -895,6 +1168,7 @@ export class SimulationEngine {
         if (courtRes.mated) {
           playerBirths += 1;
           this.playerScore += 40;
+          if (courtRes.child) this.recordBirth(courtRes.child, true);
         }
         if (h.courtshipTimer > 0) {
           h.brainDecision = SPECIES_PROFILES[h.speciesKind].courtshipLabel;
@@ -933,10 +1207,9 @@ export class SimulationEngine {
           envCue
         );
         if (h.state === 'wander') {
-          const mateIntent = this.reproductionSystem.findMateIntent(
-            h,
-            this.herbivoreGrid
-          );
+          const mateIntent =
+            this.reproductionSystem.findMateIntent(h, this.herbivoreGrid) ??
+            this.reproductionSystem.findFamilyIntent(h, this.creatureById);
           if (mateIntent) intent = mateIntent;
         }
         this.movementSystem.stepCreature(
@@ -972,12 +1245,22 @@ export class SimulationEngine {
           dt,
           counters
         );
-        if (this.playerInput.makeDen && c.energy >= 6 && c.injuredTimer <= 0) {
+        this.handlePlayerCarcassActions(c, carryTriggered, dt);
+        if (
+          this.playerInput.eat &&
+          c.y <= WATER_LEVEL + 0.75 &&
+          c.state !== 'graze'
+        ) {
+          this.interactionSystem.drinkWaterStep(c, dt);
+        }
+        if (denTriggered && c.energy >= 6 && c.injuredTimer <= 0) {
+          const dugKind =
+            this.terrain.getSlopeAt(c.x, c.z) > 0.2 ? 'cave' : 'den';
           const dug = this.environment.addSleepSiteAt(
             c.x,
             c.z,
             this.terrain,
-            'den',
+            dugKind,
             16
           );
           if (dug) {
@@ -1002,6 +1285,7 @@ export class SimulationEngine {
         if (courtRes.mated) {
           playerBirths += 1;
           this.playerScore += 40;
+          if (courtRes.child) this.recordBirth(courtRes.child, true);
         }
         const inTall = this.checkTallGrass(c.x, c.z);
         c.camouflaged =
@@ -1046,10 +1330,9 @@ export class SimulationEngine {
           envCue
         );
         if (c.state === 'wander') {
-          const mateIntent = this.reproductionSystem.findMateIntent(
-            c,
-            this.carnivoreGrid
-          );
+          const mateIntent =
+            this.reproductionSystem.findMateIntent(c, this.carnivoreGrid) ??
+            this.reproductionSystem.findFamilyIntent(c, this.creatureById);
           if (mateIntent) intent = mateIntent;
         }
         this.movementSystem.stepCreature(
@@ -1062,6 +1345,27 @@ export class SimulationEngine {
           this.carnivoreGrid
         );
       }
+    }
+
+    // Spawn physical fallen carcasses for all hunting kills
+    for (let i = 0; i < counters.kills.length; i++) {
+      const { prey } = counters.kills[i];
+      const maxNutr = prey.type === 'herbivore' ? 115 : 85;
+      this.carcasses.push({
+        id: this.nextCarcassId++,
+        x: prey.x,
+        y: this.terrain.getHeightAt(prey.x, prey.z),
+        z: prey.z,
+        heading: prey.heading,
+        type: prey.type,
+        speciesKind: prey.speciesKind,
+        coatHueShift: prey.genome.coatHueShift,
+        scale: prey.genome.sizeGene * prey.growthScale,
+        nutrition: maxNutr,
+        maxNutrition: maxNutr,
+        carrierId: null,
+        decayTimer: 95,
+      });
     }
 
     this.totalEatenPlants += counters.eatenPlants;
@@ -1107,6 +1411,18 @@ export class SimulationEngine {
     );
     this.totalBirths += herbRepro.births + carnRepro.births + playerBirths;
     this.totalMutations += herbRepro.mutations + carnRepro.mutations;
+    for (const child of herbRepro.children) {
+      const isPlayerChild =
+        this.possessedId !== null &&
+        (child.parentIds?.includes(this.possessedId) ?? false);
+      this.recordBirth(child, isPlayerChild);
+    }
+    for (const child of carnRepro.children) {
+      const isPlayerChild =
+        this.possessedId !== null &&
+        (child.parentIds?.includes(this.possessedId) ?? false);
+      this.recordBirth(child, isPlayerChild);
+    }
 
     if (
       this.tickCount % 15 === 0 ||

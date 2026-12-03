@@ -19,6 +19,18 @@ export interface PlayerInput {
   dash: boolean;
   court: boolean;
   makeDen: boolean;
+  eat: boolean;
+  carry: boolean;
+}
+
+export interface BirthNotice {
+  id: number;
+  speciesName: string;
+  badgeColor: string;
+  sex: CreatureSex;
+  generation: number;
+  isPlayerOffspring: boolean;
+  timeRemaining: number;
 }
 
 export interface PingBeacon {
@@ -172,7 +184,9 @@ export interface PossessedSnapshot {
   injured: boolean;
   camouflaged: boolean;
   sleeping: boolean;
+  drinking: boolean;
   hunger: number;
+  thirst: number;
   state: BehaviorState;
   alive: boolean;
   score: number;
@@ -180,6 +194,9 @@ export interface PossessedSnapshot {
   dashActive: boolean;
   dashCooldown: number;
   brainDecision: string;
+  carryingKill: boolean;
+  nearCarcass: boolean;
+  hasFamilyNearby: boolean;
 }
 
 export interface SimConfig {
@@ -230,4 +247,5 @@ export interface SimStats {
   ecosystemExtinct: boolean;
   genetics: GeneticsSummary;
   evolution: EvolutionReport;
+  recentBirth: BirthNotice | null;
 }

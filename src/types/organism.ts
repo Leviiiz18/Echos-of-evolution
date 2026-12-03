@@ -28,6 +28,7 @@ export type BehaviorState =
   | 'wander'
   | 'seekFood'
   | 'graze'
+  | 'drink'
   | 'flee'
   | 'hunt'
   | 'mate'
@@ -63,6 +64,7 @@ export interface CreatureEntity extends SpatialItem {
   health: number;
   maxHealth: number;
   hunger: number;
+  thirst: number;
   speed: number;
   maxSpeed: number;
   turnRate: number;
@@ -109,6 +111,9 @@ export interface CreatureEntity extends SpatialItem {
   lineageId: number;
   parentIds: [number, number] | null;
   offspringCount: number;
+  mateId: number | null;
+  dispersed: boolean;
+  carryingCarcassId: number | null;
   reproCooldown: number;
   reproThresholdRatio: number;
   maturityAge: number;
@@ -131,6 +136,15 @@ export interface TreeObstacle extends SpatialItem {
   rotationY: number;
   biome: BiomeId;
   colorVariation: number;
+  isWillow?: boolean;
+}
+
+export interface LilyPadProp {
+  x: number;
+  z: number;
+  scale: number;
+  rotationY: number;
+  hasFlower: boolean;
 }
 
 export interface RockProp {
@@ -160,5 +174,18 @@ export interface SleepSite extends SpatialItem {
   y: number;
   radius: number;
   biome: BiomeId;
-  kind: 'grove' | 'den';
+  kind: 'grove' | 'den' | 'cave';
+}
+
+export interface CarcassEntity extends SpatialItem {
+  y: number;
+  heading: number;
+  type: 'herbivore' | 'carnivore';
+  speciesKind: SpeciesKind;
+  coatHueShift: number;
+  scale: number;
+  nutrition: number;
+  maxNutrition: number;
+  carrierId: number | null;
+  decayTimer: number;
 }

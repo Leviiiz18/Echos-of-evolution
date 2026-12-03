@@ -48,6 +48,10 @@ export class MetabolismSystem {
         c.growthScale = 0.58 + 0.42 * Math.min(1, c.age / c.maturityAge);
       } else {
         c.growthScale = 1.0;
+        if (!c.dispersed && c.parentIds !== null) {
+          c.dispersed = true;
+          c.brainDecision = 'Leave Nest';
+        }
       }
 
       // Natural senescence death at end of lifespan so generations turn over
@@ -64,6 +68,11 @@ export class MetabolismSystem {
         100,
         c.hunger + c.hungerRate * (isSleeping ? 0.45 : 1.0) * dt
       );
+      const speedRatio = c.maxSpeed > 0 ? c.speed / c.maxSpeed : 0;
+      c.thirst = Math.min(
+        100,
+        c.thirst + (isSleeping ? 0.35 : 0.85 + speedRatio * 0.6) * dt
+      );
 
       // Post-damage delayed health regeneration (significantly faster while sleeping)
       if (
@@ -75,8 +84,6 @@ export class MetabolismSystem {
         const regenRate = isSleeping ? 6.5 : 2.4;
         c.health = Math.min(c.maxHealth, c.health + regenRate * dt);
       }
-
-      const speedRatio = c.maxSpeed > 0 ? c.speed / c.maxSpeed : 0;
 
       // Environmental selection pressure from local temperature & storms
       let coldMult = 1.0;

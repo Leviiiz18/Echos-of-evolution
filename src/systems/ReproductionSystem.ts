@@ -15,6 +15,7 @@ const PLAYER_COURT_RADIUS = 16;
 export interface ReproductionStats {
   births: number;
   mutations: number;
+  children: CreatureEntity[];
 }
 
 export interface PlayerCourtshipResult {
@@ -126,6 +127,8 @@ export class ReproductionSystem {
     parentB.reproCooldown = cooldown;
     parentA.offspringCount += 1;
     parentB.offspringCount += 1;
+    parentA.mateId = parentB.id;
+    parentB.mateId = parentA.id;
     parentA.attractionProgress = 0;
     parentB.attractionProgress = 0;
     parentA.courtshipTimer = 0;
@@ -267,6 +270,102 @@ export class ReproductionSystem {
   }
 
   /**
+   * Keeps mother, father, and juvenile children together as a family;
+   * once a child grows into an adult, it leaves its parents to establish its own life.
+   */
+  findFamilyIntent(
+    creature: CreatureEntity,
+    creatureById: Map<number, CreatureEntity>
+  ): SteeringIntent | null {
+    // 1. Juvenile children stay closely with Mother & Father
+    if (creature.parentIds && creature.age < creature.maturityAge) {
+      let closestParent: CreatureEntity | null = null;
+      let closestDistSq = Infinity;
+      for (let i = 0; i < creature.parentIds.length; i++) {
+        const parent = creatureById.get(creature.parentIds[i]);
+        if (!parent || !parent.alive) continue;
+        const dSq =
+          (parent.x - creature.x) ** 2 + (parent.z - creature.z) ** 2;
+        if (dSq < closestDistSq) {
+          closestDistSq = dSq;
+          closestParent = parent;
+        }
+      }
+      if (closestParent && closestDistSq > 5.5 * 5.5 && closestDistSq < 120 * 120) {
+        creature.state = 'wander';
+        creature.targetId = closestParent.id;
+        creature.brainDecision = 'Follow Parents';
+        return {
+          desiredHeading: Math.atan2(
+            closestParent.x - creature.x,
+            closestParent.z - creature.z
+          ),
+          targetSpeed:
+            creature.maxSpeed * (closestDistSq > 13 * 13 ? 0.82 : 0.62),
+        };
+      }
+    }
+
+    // 2. Newly adult children disperse away from parents to live independently
+    if (
+      creature.parentIds &&
+      creature.age >= creature.maturityAge &&
+      creature.age < creature.maturityAge + 16 &&
+      creature.mateId === null
+    ) {
+      let nearestParent: CreatureEntity | null = null;
+      let nearestParentDistSq = 28 * 28;
+      for (let i = 0; i < creature.parentIds.length; i++) {
+        const parent = creatureById.get(creature.parentIds[i]);
+        if (!parent || !parent.alive) continue;
+        const dSq =
+          (parent.x - creature.x) ** 2 + (parent.z - creature.z) ** 2;
+        if (dSq < nearestParentDistSq) {
+          nearestParentDistSq = dSq;
+          nearestParent = parent;
+        }
+      }
+      if (nearestParent) {
+        creature.dispersed = true;
+        creature.state = 'wander';
+        creature.targetId = null;
+        creature.brainDecision = 'Leave Nest';
+        const awayHeading = Math.atan2(
+          creature.x - nearestParent.x,
+          creature.z - nearestParent.z
+        );
+        return {
+          desiredHeading: awayHeading,
+          targetSpeed: creature.maxSpeed * 0.72,
+        };
+      }
+    }
+
+    // 3. Mated partners (Mother & Dad) stay together
+    if (creature.mateId !== null) {
+      const partner = creatureById.get(creature.mateId);
+      if (partner && partner.alive) {
+        const dSq =
+          (partner.x - creature.x) ** 2 + (partner.z - creature.z) ** 2;
+        if (dSq > 10 * 10 && dSq < 100 * 100) {
+          creature.state = 'wander';
+          creature.targetId = partner.id;
+          creature.brainDecision = 'With Partner';
+          return {
+            desiredHeading: Math.atan2(
+              partner.x - creature.x,
+              partner.z - creature.z
+            ),
+            targetSpeed: creature.maxSpeed * (dSq > 20 * 20 ? 0.74 : 0.56),
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Resolves reproduction pairings for all eligible creatures in a species list.
    */
   stepSpeciesReproduction(
@@ -284,7 +383,8 @@ export class ReproductionSystem {
     for (let i = 0; i < list.length; i++) {
       if (list[i].alive) aliveCount++;
     }
-    if (aliveCount >= cap) return { births: 0, mutations: 0 };
+    const children: CreatureEntity[] = [];
+    if (aliveCount >= cap) return { births: 0, mutations: 0, children };
 
     let births = 0;
     let mutations = 0;
@@ -318,10 +418,11 @@ export class ReproductionSystem {
         factory,
         rng
       );
+      children.push(res.child);
       mutations += res.mutationsApplied;
       births += 1;
     }
 
-    return { births, mutations };
+    return { births, mutations, children };
   }
 }
